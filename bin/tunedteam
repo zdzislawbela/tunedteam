@@ -115,7 +115,7 @@ FABLE = {
             "switch to Fable only on the owner's request.",
 }
 MODELS = ('fable', 'opus', 'sonnet')
-LANGUAGE = ("Language:reply to the owner in the language the owner writes in. "
+LANGUAGE = ("Language: reply to the owner in the language the owner writes in. "
             "Write to teammates in English.")
 WAIT = '{name} is waiting for you'
 POLISH = re.compile('[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]')
