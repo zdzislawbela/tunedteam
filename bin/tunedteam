@@ -82,8 +82,8 @@ DB = {
     'ask': "Database and deploy tools: read freely. Before any write, migration, deploy or delete, save the change "
            "as a file in the repo (e.g. a SQL migration), show the owner the exact SQL or command, and run it after "
            "their yes; Claude Code asks the owner for each such tool call.",
-    'full': "Database and deploy tools: full rights. Run writes, migrations and deploys yourself, saving each "
-            "schema change as a migration file in the repo. Before SQL that changes data, take a backup (or write "
+    'full': "Database and deploy tools: full rights. Run writes and migrations yourself, saving each schema "
+            "change as a migration file in the repo; deploys follow the control mode above. Before SQL that changes data, take a backup (or write "
             "down the SQL that restores it), run it, then check the result and run the tests. Whatever you work on "
             "is staging; touch production only on the owner's explicit yes.",
 }

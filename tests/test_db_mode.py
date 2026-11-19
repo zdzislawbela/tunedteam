@@ -37,6 +37,9 @@ class DbModeTest(unittest.TestCase):
             self.assertIn(self.tt.DB['full'], p)
             self.assertIn('take a backup', p)
             self.assertNotIn(self.tt.DB['ask'], p)
+            # Deploys stay under the control mode, which comes before the DB line.
+            self.assertNotIn('deploys yourself', p)
+            self.assertLess(p.index('Control mode'), p.index(self.tt.DB['full']))
 
     def test_ask_mode_settings(self):
         d = self.settings('director', 'ask')['permissions']
