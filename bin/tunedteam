@@ -72,12 +72,20 @@ SPEAK = {
 DB_WRITE_TOOLS = ['mcp__*__execute_*', 'mcp__*__apply_*', 'mcp__*__run_sql*', 'mcp__*__deploy_*', 'mcp__*__delete_*',
                   'mcp__*__drop_*', 'mcp__*__insert_*', 'mcp__*__merge_branch', 'mcp__*__reset_branch',
                   'mcp__*__rebase_branch', 'mcp__*__create_edge_function_secret']
+# The same for database CLIs run through Bash. A layer, not a guarantee: a script, an alias or another client gets
+# past it; only a read-only database user in the team's env holds for sure.
+DB_WRITE_COMMANDS = ['Bash(psql *)', 'Bash(mysql *)', 'Bash(mongosh *)', 'Bash(supabase db *)'] + [
+    f'Bash({runner}{cmd} *)' for runner in ('', 'npx ', 'pnpm ', 'pnpm exec ', 'bunx ', 'yarn ')
+    for cmd in ('prisma migrate', 'prisma db push', 'drizzle-kit push', 'drizzle-kit migrate', 'knex migrate',
+                'sequelize db:migrate')]
 DB = {
     'ask': "Database and deploy tools: read freely. Before any write, migration, deploy or delete, save the change "
            "as a file in the repo (e.g. a SQL migration), show the owner the exact SQL or command, and run it after "
            "their yes; Claude Code asks the owner for each such tool call.",
     'full': "Database and deploy tools: full rights. Run writes, migrations and deploys yourself, saving each "
-            "schema change as a migration file in the repo.",
+            "schema change as a migration file in the repo. Before SQL that changes data, take a backup (or write "
+            "down the SQL that restores it), run it, then check the result and run the tests. Whatever you work on "
+            "is staging; touch production only on the owner's explicit yes.",
 }
 # What the team does when the owner has given it nothing to do: wait, or test and fix. Finders and fixers shift
 # with the open findings: the more there are to fix, the fewer specialists look for new ones.
@@ -306,14 +314,14 @@ def settings_file(team, name, cfg):
         s['statusLine']['refreshInterval'] = 15
     if cfg.get('db', 'ask') == 'ask':
         # A specialist's prompt waits in a window nobody watches: deny there, so its SQL goes to the director.
-        s['permissions'] = {'ask' if name == 'director' else 'deny': DB_WRITE_TOOLS}
+        s['permissions'] = {'ask' if name == 'director' else 'deny': DB_WRITE_TOOLS + DB_WRITE_COMMANDS}
     # Auto mode's classifier refuses what it can't place, and after 3 refusals in a row the window stops for the
     # owner. Tell it what this setup is, plus what the owner allowed through `tunedteam allow`.
     allowed = read_json(os.path.join(state_dir(team), 'allow.json'), {})
     if name == 'director' and 'ask' in s.get('permissions', {}) and any(
             p.startswith('mcp__') and '__execute_' in p for p in allowed.get('permissions', [])):
         # Ask beats allow in Claude Code, so an owner's `tunedteam allow` of an execute tool must leave the ask list.
-        s['permissions']['ask'] = [t for t in DB_WRITE_TOOLS if t != 'mcp__*__execute_*']
+        s['permissions']['ask'] = [t for t in DB_WRITE_TOOLS + DB_WRITE_COMMANDS if t != 'mcp__*__execute_*']
     repos = [cfg['cwd']] + cfg.get('repos', [])
     s['autoMode'] = {'environment': [
         '$defaults',

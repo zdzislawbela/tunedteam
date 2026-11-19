@@ -110,14 +110,22 @@ At start you choose how agents may use database and deploy tools from your MCP s
   deploys or deletes (`execute_*`, `apply_*`, `run_sql*`, `deploy_*`, `delete_*`, `drop_*`,
   `insert_*`, branch merge/reset/rebase, on any server) is on Claude Code's ask list, so you
   approve each call in that window. This holds in auto mode too. Agents also save the change
-  as a file in the repo and show you the exact SQL first.
+  as a file in the repo and show you the exact SQL first. Specialists get these tools denied,
+  so their changes go through the director. The common database CLIs run through Bash get the
+  same treatment: `psql`, `mysql`, `mongosh`, `supabase db`, `prisma migrate` / `db push`,
+  `drizzle-kit push` / `migrate`, `knex migrate`, `sequelize db:migrate` (also through `npx`,
+  `pnpm`, `bunx`, `yarn`).
 - **full**: agents really do everything on their own, without asking: writes, migrations,
   deploys, deletes. Your job is to point the team at **staging**, never production: the
   database and deploy target the team works on is treated as staging, whatever its name.
   Before SQL that changes data, agents take a backup (or write down the SQL that restores
   it); after it, they run the tests. At start, picking full shows this and asks you to confirm.
 
-If your MCP server has a read-only mode (Supabase does), connect it read-only for the team.
+The ask list and the deny list are a layer, not a guarantee: they match tool names and
+command prefixes only. An MCP tool whose name is not in the list above, a script, an alias or
+another client gets past them. **The only hard guarantee is a read-only database user** in
+the team's env (`.env.local`, the MCP server's connection string). If your MCP server has a
+read-only mode (Supabase does), connect it read-only for the team.
 
 ## Paid API key vs subscription
 
@@ -192,7 +200,7 @@ Some are enforced by tunedteam, the rest are instructions the agents follow:
 |---|---|
 | a task ends merged, with its worktree and branch gone, before the window starts fresh | `tunedteam done` refuses until then |
 | at most 2 full checks at a time | `tunedteam check` waits or exits 3 |
-| database writes, migrations and deploys through MCP need your yes ("ask" mode) | Claude Code's ask list |
+| database writes, migrations and deploys need your yes ("ask" mode) | Claude Code's ask list (director) and deny list (specialists), for listed MCP tool names and DB CLIs only; a read-only DB user is the hard limit |
 | nothing closes while work is unmerged | `close-all` needs `--force` |
 | a window starts fresh past its restart point (director ~20%, specialists ~30%) | a hook tells the window when it passes it (the model can't see its own status line); the restart itself is done by the agent |
 | one task per specialist, one branch per task, every task on its own files | the role |
