@@ -1,4 +1,4 @@
-"""The tab bar shows a specialist as "S3 ●": the dot green while it works, red while it waits for the owner,
+"""The tab bar shows a specialist as "● S3": the dot green while it works, red while it waits for the owner,
 grey when idle. The window keeps its name. Runs on its own tmux socket.   python3 -m unittest discover tests"""
 import json, os, shutil, subprocess, tempfile, unittest
 
@@ -45,9 +45,9 @@ class TabsTest(unittest.TestCase):
                         f'l = m.SourceFileLoader("tt", {BIN!r}); t = u.module_from_spec(u.spec_from_loader("tt", l));'
                         'l.exec_module(t); t.tab_bar()'], env=self.env, check=True)
         tabs = self.tabs()
-        self.assertEqual(tabs['specialist-1'], 'S1 #[fg=brightgreen]●#[fg=default]')
-        self.assertEqual(tabs['specialist-2'], 'S2 #[fg=brightred]●#[fg=default]')
-        self.assertEqual(tabs['specialist-3'], 'S3 #[fg=colour250]●#[fg=default]')
+        self.assertEqual(tabs['specialist-1'], '#[fg=brightgreen]●#[fg=default] S1')
+        self.assertEqual(tabs['specialist-2'], '#[fg=brightred]●#[fg=default] S2')
+        self.assertEqual(tabs['specialist-3'], '#[fg=colour250]●#[fg=default] S3')
         self.assertEqual(tabs['director'], 'director')
         self.assertEqual(tabs['shell'], '4 shell · last resort')
         right = self.tmux('show-options', '-gv', 'status-right').stdout

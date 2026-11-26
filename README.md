@@ -177,17 +177,20 @@ Aubergine, Lagoon, Jade and more) and a dark shade of it as the background, so i
 window belongs to. A new team gets the first skin no other team uses. tmux paints it, so it works in any
 terminal, Terminal included; a terminal without 24-bit color shows tmux's nearest of its 256 colors.
 
-Every window shows `model │ ctx % │ tunedteam version`,
+Every window shows `model │ ctx %`,
 the context turning yellow and red as the window nears its restart point (director ~20%,
-specialists ~30%). A specialist shows four lines: its name, task and ETA with the model and context at the
-edge; where it works (`⎇ repo · branch · worktree folder`, with `(+1)` when it has more worktrees open; the
-team's repos while it has none); how the team is doing; and the Mac. The director has
-`repo version branch │ model │ ctx % │ tunedteam version` as the
-top line, then how the team is doing (`● 6 working  ○ 3 free`, plus `▲ 2 WAITING FOR YOU` when
-anyone waits on you), redrawn every 15 s; below it a line about the Mac: a grey `● Mac ok`, or only what needs you,
-with what to do (`▲ 5 dev servers (limit 4): stop 1`, `▲ RAM 44/48 GB, swap 3.2 GB: close a
-window`, `▲ CPU 160%`), measured at most every 10 s; and at the bottom what you can say to it
-("tasks", "status", "add a specialist", "test and fix", "release", "close the team"). Put a command in `~/.tunedteam/statusline` to show its first
+specialists ~30%). A specialist shows three lines: its name, task and ETA with the model, context and tunedteam
+version at the edge; where it works (`⎇ repo · branch · worktree folder`, with `(+1)` when it has more worktrees
+open; the team's repos while it has none); and the Mac. The director has
+`repo version branch │ model │ ctx %` as the top line; below it a line about the Mac: a grey `● Mac ok · swap 0.0 GB`, or
+only what needs you, with what to do (`▲ 5 dev servers (limit 4): stop 1`, `▲ CPU 160%`, and RAM only when
+macOS itself is short of memory or swaps: `▲ RAM 44/48 GB, swap 3.2 GB · most RAM: Google Chrome 9 GB, VM 6 GB,
+claude 8 GB: close what you do not need`), measured at most every 10 s; and at the bottom the tunedteam version and what you can
+say to it ("tasks", "status", "add a specialist", "test and fix", "release", "close the team").
+
+The tab bar shows who works: `director | ● S1 | ● S2 | …`, the dot green while a specialist works, red while it
+waits for you (a question or a permission prompt), grey when idle, refreshed every 5 s.
+Put a command in `~/.tunedteam/statusline` to show its first
 line there too, e.g. deploys on Vercel: it runs in the project folder, in the background, every
 5 minutes.
 

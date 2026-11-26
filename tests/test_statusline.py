@@ -80,11 +80,11 @@ class StatuslineTest(unittest.TestCase):
         out = subprocess.run([BIN, 'statusline'], input=json.dumps(data), env=self.env,
                              capture_output=True, text=True, check=True).stdout
         lines = ANSI.sub('', out).splitlines()
-        self.assertEqual(len(lines), 4)
+        self.assertEqual(len(lines), 3)
         self.assertIn('specialist-1 · cart total · ETA ~16:00', lines[0])
         self.assertIn('Fable │ ctx 12% │ tunedteam', lines[0])
         self.assertEqual(lines[1], '⎇ shop · fix/cart · shop-worktrees.noindex/fix-cart (+1)')
-        self.assertIn('working', lines[2])
+        self.assertIn('swap', lines[2])
         with open(os.path.join(self.tmp, '.tunedteam', 'windows.json')) as f:
             self.assertEqual(json.load(f), {'claude-fable-5-2': 1000000})
 

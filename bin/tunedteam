@@ -406,14 +406,14 @@ def apply_skin(team, cfg):
     tmux('set-hook', '-t', f'={team}:', 'after-new-window', f'set-option -w window-style {window}')
 
 
-# The tab bar: a specialist's tab is "S3" plus a dot, so 9 of them fit; no team name on the left and no index on
+# The tab bar: a specialist's tab is a dot plus "S3", so 9 of them fit; no team name on the left and no index on
 # the director (the status line above has both); the window keeps its name (specialist-3),
 # which every command and address uses. The dot is the window's @state, set by `tunedteam tab-states`, which
 # tmux runs from status-right every 5 s: green works, red waits for the owner (a question or a permission
 # prompt, a sandbox one too), grey idle.
 DOT = ('#{?#{==:#{@state},work},#[fg=brightgreen],#{?#{==:#{@state},wait},#[fg=brightred],#[fg=colour250]}}'
        '●#[fg=default]')
-TAB = ('#{?#{m:specialist-*,#W},S#{s/specialist-//:window_name} ' + DOT
+TAB = ('#{?#{m:specialist-*,#W},' + DOT + ' S#{s/specialist-//:window_name}'
        + ',#{?#{==:#W,director},,#I }#W#{?#{==:#W,shell}, · last resort,}}')
 
 
@@ -1936,19 +1936,19 @@ def statusline():
         save_plan(team_name(), d)
         save_window(d)
     if name == 'director':
-        # The window the owner talks to, top to bottom: the usual line, the team and the owner's own line,
-        # the Mac, what to say.
+        # The window the owner talks to, top to bottom: the usual line, the owner's own line, the Mac, what to
+        # say. Who works shows in the tab bar's dots.
         team = team_name()
         cached(team, 'tabbar', 3600, lambda: tab_bar() or 'set')  # a team started before the S-tabs gets them too
         print(out)
-        print(SEP.join(x for x in (cached(team, 'team', 15, lambda: team_counts(team_rows(team))),
-                                   own_status(team)) if x))
+        own = own_status(team)
+        if own:
+            print(own)
         print('  '.join(x for x in (cached(team, 'health', 10, machine_health), plan_alarm(team)) if x))
         print(tail + SEP + HINTS)
     elif name:
         # A specialist, top to bottom: who it is, its task and ETA, with the model and context at the edge;
-        # where it works (its worktree, else the team's repos); then the director's lines about the team and
-        # the Mac.
+        # where it works (its worktree, else the team's repos); then the Mac.
         team = team_name()
         rep = read_json(os.path.join(state_dir(team), 'reports.json'), {}).get(name, {})
         task = rep.get('what', '') if rep and not rep.get('done') else ''
@@ -1958,7 +1958,6 @@ def statusline():
             left += paint(DIM, ' · ETA ') + short(eta, 20)
         print(spread(left, right, int(os.environ.get('COLUMNS') or 0)))
         print(worktree_line(team, name, rep) or repos_text(repos))
-        print(cached(team, 'team', 15, lambda: team_counts(team_rows(team))))
         print('  '.join(x for x in (cached(team, 'health', 10, machine_health), plan_alarm(team)) if x))
     else:
         print(out)
@@ -1997,15 +1996,6 @@ def spread(left, right, width, drop=False):
     if drop:
         return left
     return f'{left}\n{right}' if width else left + SEP + right
-
-
-def team_counts(rows):
-    """The short team line: who works, who is free, and who waits for the owner when anyone does."""
-    states = [r[5] for r in rows if r[1].startswith('specialist-')]
-    waiting = sum(s.startswith('waiting') for s in states)
-    return '  '.join([paint(GREEN, f"● {sum(s in ('working', 'task open') for s in states)} working"),
-                      paint(DIM, f"○ {states.count('free')} free")]
-                     + ([paint(BOLD + ';' + YELLOW, f'▲ {waiting} WAITING FOR YOU')] if waiting else []))
 
 
 HINTS = (paint(DIM, 'say ') + paint(DIM, ' · ').join(paint(CYAN, x) for x in
@@ -2055,11 +2045,12 @@ def machine_health():
     swap_gb = float(m.group(1)) / (1 if m.group(2) == 'G' else 1024) if m else 0
     alarms = []
     gb = lambda b: f'{b / 2 ** 30:.0f}'
-    ram_pct = used * 100 / total
-    if ram_pct >= 80 or pressure > 1 or swap_gb >= 1:
-        red = ram_pct >= 90 or pressure >= 4 or swap_gb >= 4
-        alarms.append((red, f'RAM {gb(used)}/{gb(total)} GB' + (f', swap {swap_gb:.1f} GB' if swap_gb >= 1 else '')
-                       + ': close a window'))
+    swap_text = f'swap {swap_gb:.1f} GB'
+    # macOS fills free RAM with caches on purpose, so "used" near the top says nothing. Only its own memory
+    # pressure (2 warn, 4 critical) or swap means the Mac is short; then say what holds the RAM.
+    if pressure > 1 or swap_gb >= 1:
+        alarms.append((pressure >= 4 or swap_gb >= 4,
+                       f'RAM {gb(used)}/{gb(total)} GB, {swap_text} · most RAM: {top_ram()}: close what you do not need'))
     load = os.getloadavg()[0] * 100 / ncpu
     # Load a bit over the core count is normal with a full team; only a long queue slows everyone down.
     if load >= 150:
@@ -2071,8 +2062,24 @@ def machine_health():
     if servers > DEV_MAX:
         alarms.append((True, f'{servers} dev servers (limit {DEV_MAX}): stop {servers - DEV_MAX}'))
     if not alarms:
-        return paint(DIM, '● Mac ok')
-    return '  '.join(paint(BOLD + ';' + (RED if red else YELLOW), '▲ ' + text) for red, text in alarms)
+        return paint(DIM, f'● Mac ok · {swap_text}')
+    return '  '.join(paint(BOLD + ';' + (RED if red else YELLOW), '▲ ' + text) for red, text in alarms) + (
+        '' if 'swap' in alarms[0][1] else paint(DIM, f'  {swap_text}'))
+
+
+def top_ram(n=3):
+    """The n apps that hold the most RAM, e.g. 'Google Chrome 8 GB, VM 6 GB, claude 5 GB': an app's helpers
+    count as the app, a virtual machine (Docker) as VM."""
+    apps = {}
+    for line in run(['ps', '-axo', 'rss=,comm=']).stdout.splitlines():
+        rss, _, path = line.strip().partition(' ')
+        if not rss.isdigit():
+            continue
+        m = re.search(r'([^/]+)\.app/', path)
+        name = 'VM' if 'Virtualization.VirtualMachine' in path else m.group(1) if m else os.path.basename(path)
+        apps[name] = apps.get(name, 0) + int(rss) * 1024
+    top = sorted(apps.items(), key=lambda a: -a[1])[:n]
+    return ', '.join(f'{k} {v / 2 ** 30:.0f} GB' for k, v in top)
 
 
 # The plan brake. Claude Code hands every status line the plan's use (rate_limits); the higher of the 5-hour and

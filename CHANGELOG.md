@@ -2,6 +2,17 @@
 
 What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 
+## 0.2.47 (2026-11-26)
+
+- The tab bar's dot comes first: `● S1 | ● S2 | …`. The "● 8 working ○ 3 free" line is gone from the status
+  lines: it counted an open task as work even when the window stood still, so it disagreed with the dots, which
+  show who works now.
+
+- The RAM alarm no longer fires on "used" alone: macOS fills free RAM with caches on purpose, so 39/48 GB used
+  is normal. It shows only when macOS reports memory pressure or swaps, and names the apps that hold the most
+  RAM (`most RAM: Google Chrome 9 GB, VM 6 GB, claude 8 GB`), since team windows are rarely the cause. The Mac
+  line always shows the swap: `● Mac ok · swap 0.0 GB`.
+
 ## 0.2.46 (2026-11-26)
 
 - The director's status line: the tunedteam version comes first on the line of commands, and the team's repos
