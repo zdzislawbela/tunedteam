@@ -185,7 +185,9 @@ open; the team's repos while it has none); and the Mac. The director has
 `repo version branch │ model │ ctx %` as the top line; below it a line about the Mac: a grey `● Mac ok · swap 0.0 GB`, or
 only what needs you, with what to do (`▲ 5 dev servers (limit 4): stop 1`, `▲ CPU 160%`, and RAM only when
 macOS itself is short of memory or swaps: `▲ RAM 44/48 GB, swap 3.2 GB · most RAM: Google Chrome 9 GB, VM 6 GB,
-claude 8 GB: close what you do not need`), measured at most every 10 s; and at the bottom the tunedteam version and what you can
+claude 8 GB: close what you do not need`), measured at most every 10 s, and next to it your plan's use
+(`plan 5h 94% until 23:10 · week 41% until Mon 09:00`, yellow from 80%, red from 90%; for you only, no window
+slows down); and at the bottom the tunedteam version and what you can
 say to it ("tasks", "status", "add a specialist", "test and fix", "release", "close the team").
 
 The tab bar shows who works: `director | ● S1 | ● S2 | …`, the dot green while a specialist works, red while it
@@ -211,7 +213,6 @@ Some are enforced by tunedteam, the rest are instructions the agents follow:
 | when the team decides, at most one release an hour | the role (a hard limit belongs in the project's own release script) |
 | messages only when the receiver must act, no "ok" or "thanks" | the role |
 | nobody holds a blocked task: after about a minute without your answer, or after "goodnight", the task is parked and the specialist takes other work; your questions wait for you in one list | the role, `tunedteam park` |
-| a brake on your plan: past 80% of the 5-hour or weekly limit no sweeps and no new specialists; past 90% no new tasks | the status line reads the limit, a hook tells each window once per level |
 | no specialist waits for you: questions go to the director, who decides; what only you can give comes in one message, with a fix that stops it coming back | the role, `tunedteam allow` |
 
 ## When there is nothing to do
@@ -320,7 +321,7 @@ Fable, the largest model, goes to one specialist for one task. The start asks wh
   and gives it the task;
 - **also on its own**: the director does the same for a task that needs the largest model (an
   architecture decision, a change across several repos, a task a specialist sent back as a blocker after
-  3 rounds without gain). With the plan brake on (80% and up) it switches only when you ask.
+  3 rounds without gain).
 
 The switch is `tunedteam model specialist-N fable`: the window restarts on Fable, keeps it over restarts,
 and returns to the team's model at its `tunedteam done`. `tunedteam status` shows every window's model.

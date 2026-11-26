@@ -80,13 +80,16 @@ class SubagentTest(unittest.TestCase):
                                    tool_input={'command': 'tunedteam check --timeout 540 npm test'}), {})
 
     def test_log_marks_subagent_calls_and_skips_the_warning(self):
-        with open(os.path.join(self.dir, 'plan.json'), 'w') as f:
-            json.dump({'week': {'pct': 85, 'resets': time.time() + 3600}}, f)
+        # The director past its restart point (30% of Opus's 1M window): the warning is for the window only.
+        os.makedirs(os.path.join(self.home, '.claude', 'projects', 'p'))
+        with open(os.path.join(self.home, '.claude', 'projects', 'p', 's1.jsonl'), 'w') as f:
+            f.write(json.dumps({'type': 'assistant', 'message': {'model': 'claude-opus-5-5',
+                                                                 'usage': {'input_tokens': 300000}}}) + '\n')
         sub = self.hook('ctx-check', tool_name='Bash', tool_input={'command': 'git log'},
                         agent_id='a1', agent_type='Explore')
-        self.assertEqual(sub, {})  # the brake warning waits for the window's own next call
+        self.assertEqual(sub, {})  # the ctx warning waits for the window's own next call
         said = self.hook('ctx-check', tool_name='Bash', tool_input={'command': 'ls'})['additionalContext']
-        self.assertIn('85%', said)
+        self.assertIn('30%', said)
         lines = self.run_(['log']).splitlines()
         self.assertIn('director ↳ Explore', lines[0])
         self.assertIn('git log', lines[0])

@@ -2,6 +2,13 @@
 
 What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 
+## 0.2.48 (2026-11-27)
+
+- No plan brake: past 80% and 90% of the plan no window is told to stop sweeps, new tasks or subagents any more.
+  The plan's use stays in view instead, at the bottom of every window: `plan 5h 94% until 23:10 · week 41%
+  until Mon 09:00`, yellow from 80%, red from 90%. Running windows drop the brake rules from their prompts at
+  their next restart.
+
 ## 0.2.47 (2026-11-26)
 
 - The tab bar's dot comes first: `● S1 | ● S2 | …`. The "● 8 working ○ 3 free" line is gone from the status
