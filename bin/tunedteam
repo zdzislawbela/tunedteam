@@ -406,6 +406,42 @@ def apply_skin(team, cfg):
     tmux('set-hook', '-t', f'={team}:', 'after-new-window', f'set-option -w window-style {window}')
 
 
+# The tab bar: a specialist's tab is "S3" plus a dot, so 9 of them fit; the window keeps its name (specialist-3),
+# which every command and address uses. The dot is the window's @state, set by `tunedteam tab-states`, which
+# tmux runs from status-right every 5 s: green works, red waits for the owner (a question or a permission
+# prompt, a sandbox one too), grey idle.
+DOT = ('#{?#{==:#{@state},work},#[fg=brightgreen],#{?#{==:#{@state},wait},#[fg=brightred],#[fg=colour250]}}'
+       '●#[fg=default]')
+TAB = ('#{?#{m:specialist-*,#W},S#{s/specialist-//:window_name} ' + DOT
+       + ',#I #W#{?#{==:#W,director}, · you talk here,}#{?#{==:#W,shell}, · last resort,}}')
+
+
+def tab_bar():
+    """The tab bar's formats, for every team on the server (also one started before them)."""
+    me_cmd = shlex.quote(os.path.realpath(__file__))
+    for option, value in (('window-status-format', TAB), ('window-status-current-format', f'#[bold]{TAB}#[nobold]'),
+                          ('window-status-separator', ' | '), ('status-interval', '5'),
+                          ('status-right', f'#({me_cmd} tab-states #S)Ctrl-b w: all windows')):
+        tmux('set-option', '-g', option, value)
+
+
+def tab_state(pid):
+    """'work', 'wait' (for the owner) or 'idle' of the claude with this pid, as `tunedteam status` tells it."""
+    sess = read_json(os.path.join(CLAUDE_DIR, 'sessions', f'{pid}.json'), {}) if pid else {}
+    if sess.get('status') == 'busy':
+        return 'work'
+    if sess.get('status') == 'waiting' and sess.get('sessionId') and transcript(sess['sessionId'])[1]:
+        return 'wait'
+    return 'idle'
+
+
+def tab_states(team):
+    """Each specialist's dot in the tab bar (its @state window option). Prints nothing: tmux shows the output."""
+    for _, name, pane in windows(team):
+        if re.fullmatch(r'specialist-\d+', name):
+            tmux('set-option', '-w', '-t', f'={team}:={name}', '@state', tab_state(claude_pid(pane)))
+
+
 def window_model(team, name, cfg):
     """The model a window starts on: the director on Opus, a specialist on the team's model unless
     `tunedteam model` gave it another one for its task."""
@@ -848,6 +884,7 @@ def start():
     if tmux('has-session', '-t', f'={team}').returncode == 0:
         print(f'Team "{team}" is already running; attaching.')
         apply_skin(team, config(team))  # a team started before skins were tmux's own gets its colors too
+        tab_bar()
         return attach(team)
     last = config(team)
     account, subscription = choose_account(last)
@@ -892,6 +929,7 @@ def start():
     if r.returncode:
         sys.exit(f'tmux could not start: {r.stderr.strip()}')
     apply_skin(team, cfg)
+    tab_bar()
     print(f'\nOpening the director and {specialists} specialist(s)...')
     if awake:
         keep_awake(team)
@@ -1898,6 +1936,7 @@ def statusline():
         # The window the owner talks to, top to bottom: the usual line, the team and the owner's own line,
         # the Mac, what to say.
         team = team_name()
+        cached(team, 'tabbar', 3600, lambda: tab_bar() or 'set')  # a team started before the S-tabs gets them too
         print(out)
         print(SEP.join(x for x in (cached(team, 'team', 15, lambda: team_counts(team_rows(team))),
                                    own_status(team)) if x))
@@ -2334,6 +2373,8 @@ def main():
         close_all('--force' in a)
     elif cmd == 'off':
         off()
+    elif cmd == 'tab-states' and len(a) > 1:
+        tab_states(a[1])
     elif cmd == 'statusline':
         statusline()
     elif cmd == 'speak':

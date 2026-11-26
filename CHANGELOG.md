@@ -2,6 +2,24 @@
 
 What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 
+## 0.2.43 (2026-11-26)
+
+- Shorter tabs: a specialist's tab reads `S3 ●` instead of `3 specialist-3`, tabs split by ` | `, so a big team
+  fits the bar. The dot shows its state, refreshed every 5 s: green works, red waits for you (a question or a
+  permission prompt, the sandbox's too), grey idle. Windows keep their names (`specialist-3`) for commands and
+  addresses. Running teams get the new bar within a few seconds, no restart needed.
+
+- Database "ask" mode no longer gives full rights: the "full database rights" line is only in "full" mode, and
+  the common DB-write commands (psql, mysql, mongosh, supabase db, prisma migrate, drizzle-kit, knex,
+  sequelize; also through npx/pnpm/bunx/yarn) join the MCP write tools: the director asks, specialists are
+  refused. A read-only DB user in the team's env is still the only hard guarantee.
+
+- Database "full" mode no longer lets agents deploy: deploys follow the control mode.
+
+- Prompt fixes: inside the team, team and role rules win over ask-first rules in the owner's CLAUDE.md (steps
+  sent to the owner still wait for a yes); a restart waits for running subagents (up to 10 min); `.env.local`
+  in a worktree is a link to the main checkout's, so an edit changes every worktree.
+
 ## 0.2.42 (2026-11-19)
 
 - Teams in Claude Code's sandbox reach tmux: each window's settings allow the team's tmux socket. Before, the
