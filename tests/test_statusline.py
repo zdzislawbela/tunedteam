@@ -49,16 +49,16 @@ class StatuslineTest(unittest.TestCase):
         fe = self.repo('shop', 'master', '2.50.0-rc.0')
         be = self.repo('silk', 'main')
         self.team(fe, [be])
-        self.assertIn('\nshop 2.50.0-rc.0 master · silk main\n', self.line(fe))
+        self.assertIn('\nshop 2.50.0-rc.0 master │ silk main\n', self.line(fe))
         os.remove(os.path.join(self.tmp, '.tunedteam', 'teams', 't', 'statusline-repos.json'))
-        self.assertIn('\nsilk main · shop 2.50.0-rc.0 master\n', self.line(be))
+        self.assertIn('\nsilk main │ shop 2.50.0-rc.0 master\n', self.line(be))
 
     def test_long_line_drops_versions_first(self):
         fe = self.repo('a-rather-long-frontend-name', 'feature/something-long', '12.34.56-rc.7')
         be = self.repo('backend-service-name', 'master', '9.9.9')
         self.team(fe, [be])
         line = self.line(fe)
-        self.assertIn('a-rather-long-frontend-name feature/something-long · backend-service-name', line)
+        self.assertIn('a-rather-long-frontend-name feature/something-long │ backend-service-name', line)
         self.assertNotIn('12.34.56', line)
 
     def test_specialist_shows_model_task_and_worktree(self):

@@ -2,6 +2,11 @@
 
 What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 
+## 0.2.46 (2026-11-26)
+
+- The director's status line: the tunedteam version comes first on the line of commands, and the team's repos
+  on the first line are split by `│`, like the model and context next to them.
+
 ## 0.2.45 (2026-11-26)
 
 - The director's status line shows the tunedteam version at the end of the line of commands, no longer on the
