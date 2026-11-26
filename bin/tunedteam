@@ -1930,7 +1930,9 @@ def statusline():
     out = SEP.join(x for x in (repos_text(repos), right) if x)
     if name:  # in a team: which tunedteam runs it, in every window
         tail = paint(DIM, cached(team_name(), 'version', 60, version_line))
-        out, right = out + SEP + tail, SEP.join(x for x in (right, tail) if x)
+        right = SEP.join(x for x in (right, tail) if x)
+        if name != 'director':  # the director has it at the end of its line of commands
+            out += SEP + tail
         save_plan(team_name(), d)
         save_window(d)
     if name == 'director':
@@ -1942,7 +1944,7 @@ def statusline():
         print(SEP.join(x for x in (cached(team, 'team', 15, lambda: team_counts(team_rows(team))),
                                    own_status(team)) if x))
         print('  '.join(x for x in (cached(team, 'health', 10, machine_health), plan_alarm(team)) if x))
-        print(HINTS)
+        print(HINTS + SEP + tail)
     elif name:
         # A specialist, top to bottom: who it is, its task and ETA, with the model and context at the edge;
         # where it works (its worktree, else the team's repos); then the director's lines about the team and

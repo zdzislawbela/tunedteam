@@ -2,6 +2,11 @@
 
 What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 
+## 0.2.45 (2026-11-26)
+
+- The director's status line shows the tunedteam version at the end of the line of commands, no longer on the
+  first line next to the context.
+
 ## 0.2.44 (2026-11-26)
 
 - More room on the tab bar: the director's tab reads just `director` (no index, no "· you talk here"), and the
