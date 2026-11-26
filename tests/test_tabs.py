@@ -48,10 +48,11 @@ class TabsTest(unittest.TestCase):
         self.assertEqual(tabs['specialist-1'], 'S1 #[fg=brightgreen]●#[fg=default]')
         self.assertEqual(tabs['specialist-2'], 'S2 #[fg=brightred]●#[fg=default]')
         self.assertEqual(tabs['specialist-3'], 'S3 #[fg=colour250]●#[fg=default]')
-        self.assertEqual(tabs['director'], '0 director · you talk here')
+        self.assertEqual(tabs['director'], 'director')
         self.assertEqual(tabs['shell'], '4 shell · last resort')
         right = self.tmux('show-options', '-gv', 'status-right').stdout
         self.assertIn('tab-states #S', right)
+        self.assertEqual(self.tmux('show-options', '-gv', 'status-left').stdout.strip(), '')
 
     def test_waiting_without_a_prompt_is_idle(self):
         self.session('specialist-1', 'waiting')

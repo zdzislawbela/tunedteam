@@ -2,6 +2,11 @@
 
 What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 
+## 0.2.44 (2026-11-26)
+
+- More room on the tab bar: the director's tab reads just `director` (no index, no "· you talk here"), and the
+  team's name is gone from the bar's left end; the status line above shows both.
+
 ## 0.2.43 (2026-11-26)
 
 - Shorter tabs: a specialist's tab reads `S3 ●` instead of `3 specialist-3`, tabs split by ` | `, so a big team

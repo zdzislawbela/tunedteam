@@ -406,21 +406,22 @@ def apply_skin(team, cfg):
     tmux('set-hook', '-t', f'={team}:', 'after-new-window', f'set-option -w window-style {window}')
 
 
-# The tab bar: a specialist's tab is "S3" plus a dot, so 9 of them fit; the window keeps its name (specialist-3),
+# The tab bar: a specialist's tab is "S3" plus a dot, so 9 of them fit; no team name on the left and no index on
+# the director (the status line above has both); the window keeps its name (specialist-3),
 # which every command and address uses. The dot is the window's @state, set by `tunedteam tab-states`, which
 # tmux runs from status-right every 5 s: green works, red waits for the owner (a question or a permission
 # prompt, a sandbox one too), grey idle.
 DOT = ('#{?#{==:#{@state},work},#[fg=brightgreen],#{?#{==:#{@state},wait},#[fg=brightred],#[fg=colour250]}}'
        '●#[fg=default]')
 TAB = ('#{?#{m:specialist-*,#W},S#{s/specialist-//:window_name} ' + DOT
-       + ',#I #W#{?#{==:#W,director}, · you talk here,}#{?#{==:#W,shell}, · last resort,}}')
+       + ',#{?#{==:#W,director},,#I }#W#{?#{==:#W,shell}, · last resort,}}')
 
 
 def tab_bar():
     """The tab bar's formats, for every team on the server (also one started before them)."""
     me_cmd = shlex.quote(os.path.realpath(__file__))
     for option, value in (('window-status-format', TAB), ('window-status-current-format', f'#[bold]{TAB}#[nobold]'),
-                          ('window-status-separator', ' | '), ('status-interval', '5'),
+                          ('window-status-separator', ' | '), ('status-interval', '5'), ('status-left', ''),
                           ('status-right', f'#({me_cmd} tab-states #S)Ctrl-b w: all windows')):
         tmux('set-option', '-g', option, value)
 
