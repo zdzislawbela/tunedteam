@@ -12,6 +12,24 @@ specialists that each take a ticket to a merged branch.
 
 A scripted demo on a made-up project: one tab per agent.
 
+## How one request flows
+
+```mermaid
+flowchart LR
+  you(("you")) -- "what you want" --> director
+  director -- "a task each" --> s1["specialist-1<br>own branch + worktree"]
+  director -- "a task each" --> s2["specialist-2<br>own branch + worktree"]
+  s1 -- "full check<br>(2 at a time)" --> check["tunedteam check"]
+  s1 -- "ready to merge<br>branch + commit" --> director
+  s2 -- "blocked: park,<br>take other work" --> state[("team state<br>tasks, findings,<br>parked")]
+  director -- "merges one by one" --> main["main"]
+  main -- "at most once an hour" --> release["release"]
+  director -- "only what needs you" --> you
+```
+
+You talk only to the director. Specialists talk to the director, not to you and rarely to each other; the
+team's state lives in `~/.tunedteam/teams/<repo>/`, which `tunedteam status` and `tasks` read.
+
 ## Subagents or Tuned Team?
 
 They do different jobs.
@@ -352,6 +370,34 @@ plain session for a single small task.
 
 One laptop runs at most 2 full checks and 4 dev servers at a time, whatever the team size.
 Each window is a full Claude Code session: many windows use memory and your plan's usage limits.
+
+## Design decisions
+
+- **Two levels, not three.** A director and specialists only. An earlier version had managers in between: 2 to
+  3 times the tokens per commit for about 14% more commits, so the layer went.
+- **tmux, not an editor.** Every agent is a plain `claude` process in a tmux window: the team keeps running
+  when the terminal closes, any terminal works, and there is no window process drawing every panel. It started
+  as a VS Code extension and moved to the terminal for these reasons.
+- **One script, no daemon.** `bin/tunedteam` is a Python script that runs for a moment and exits; tmux and the
+  agents are what keep running. Nothing to restart, nothing to crash in the background.
+- **A worktree and a branch per task, merged one by one.** Agents never edit the same checkout, and the
+  director merges in order, so a red check stops one branch, not the team.
+- **Limits for one laptop.** At most 2 full checks and 4 dev servers at a time, because a laptop that swaps
+  makes every agent slow.
+- **Messages cost a turn.** Every message wakes its receiver over its whole context, so the rules allow a
+  message only when the receiver must act; progress goes into the status table instead.
+- **Enforce what a command can; say plainly what is only a rule.** `done`, `check`, `close-all` and the
+  permission lists hold by code; the rest is the role prompt (see [Rules](#rules)).
+- **The plan, not the API.** On a subscription, windows start without `ANTHROPIC_API_KEY`, so a team cannot run up an API bill by
+  accident.
+
+## How it was built
+
+Tuned Team is built with itself. Its code, tests and docs were written by Claude Code agents (most commits
+carry a Claude co-author line), working as a director and specialists on this repository and on the product it
+was made for. The owner decides what it does, tries every version on real work, and reviews what goes in.
+Rules that agents kept breaking became commands (`done` refusing unmerged work, `check` slots), which is why the
+table above says which rules are enforced.
 
 ## License
 
