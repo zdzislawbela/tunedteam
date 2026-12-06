@@ -2,6 +2,18 @@
 
 What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 
+## 0.2.49 (2026-12-06)
+
+- `tunedteam model team sonnet` (or `opus`) changes the team's model without a new team: free specialists restart
+  on it at once, busy ones finish their task on the old one and switch at their `tunedteam done`. A Fable given for
+  one task stays. `tunedteam model` shows the team's model on its first line, `tunedteam status` in its header.
+- The director picks a model for each task: Sonnet for simple work (changelog, docs, copy, screenshot retakes,
+  cleanup, small UI fixes), Opus for live features, the database, security and logic across many files. It
+  switches a free specialist before handing the task over and never restarts a busy one for it. Running directors
+  get the rule at their next restart.
+- Context on Sonnet counts against its real 1M window, as on Opus, so a Sonnet specialist restarts at about
+  300k tokens too. When Claude Code reports a smaller window for a Sonnet, that one counts.
+
 ## 0.2.48 (2026-11-27)
 
 - No plan brake: past 80% and 90% of the plan no window is told to stop sweeps, new tasks or subagents any more.

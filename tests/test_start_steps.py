@@ -117,7 +117,7 @@ class WindowModelTest(unittest.TestCase):
     def test_context_counts_against_the_real_window(self):
         self.assertEqual(self.tt.ctx_pct(300_000, 'claude-fable-5-2'), 30)
         self.assertEqual(self.tt.ctx_pct(300_000, 'claude-opus-5-5'), 30)
-        self.assertEqual(self.tt.ctx_pct(100_000, 'claude-sonnet-5-5'), 50)
+        self.assertEqual(self.tt.ctx_pct(100_000, 'claude-sonnet-5-5'), 10)  # Sonnet 5.x: 1M
         self.tt.write_json(self.tt.WINDOWS, {'claude-sonnet-5-5': 1_000_000, 'claude-opus-5-5': 200_000})
         self.assertEqual(self.tt.ctx_pct(100_000, 'claude-sonnet-5-5'), 10)  # Claude Code's own word, when larger
         self.assertEqual(self.tt.ctx_pct(300_000, 'claude-opus-5-5'), 30)    # a 200k report never shrinks 1M

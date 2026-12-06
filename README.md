@@ -287,7 +287,8 @@ director uses the same command when you ask for something recurring.
 | `tunedteam done [--force]` | task merged: the window restarts with a fresh context; refuses while a worktree this window made or its branch is still there (`--force`: the work went to another window) |
 | `tunedteam add` | opens one more specialist |
 | `tunedteam restart NAME\|self` | restarts a window with a fresh context; first waits for its running subagents, at most 10 minutes |
-| `tunedteam model [specialist-N fable\|opus\|sonnet]` | restarts a specialist on that model until its `tunedteam done`; no arguments: each window's model |
+| `tunedteam model [specialist-N fable\|opus\|sonnet]` | restarts a specialist on that model until its `tunedteam done`; no arguments: the team's model, then each window's |
+| `tunedteam model team opus\|sonnet` | changes the team's model: free specialists restart on it, busy ones switch at their `tunedteam done` |
 | `tunedteam close-all [--force]` | lists unmerged work; with none (or `--force`) closes every window |
 | `tunedteam off` | for the owner, in the project folder: lists unmerged work (it stays on disk) and closes the team after a yes |
 
@@ -331,7 +332,14 @@ for text with Polish letters.
 
 ## Models
 
-The director always runs on Opus. The specialists run on the model picked at start: Opus or Sonnet.
+The director always runs on Opus. The specialists run on the team's model, picked at start: Opus or Sonnet.
+`tunedteam model team sonnet` (or `opus`) changes it for a running team: free specialists restart on it at
+once, busy ones keep theirs until their `tunedteam done`.
+
+The director also picks a model per task before handing it out: Sonnet for simple work (changelog, docs,
+copy, screenshot retakes, cleanup, small UI fixes), Opus for live or realtime features, the database,
+security and logic across many files. It switches only a free specialist, with
+`tunedteam model specialist-N sonnet|opus`; a busy window never restarts just to change its model.
 
 Fable, the largest model, goes to one specialist for one task. The start asks when:
 

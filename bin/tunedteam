@@ -28,6 +28,7 @@ tasks to the specialists, who do the work. The other commands are for the agents
   tunedteam add                        open one more specialist
   tunedteam restart NAME               restart a window with a fresh context
   tunedteam model [NAME MODEL]         restart a specialist on fable, opus or sonnet until its `tunedteam done` (no args: list)
+  tunedteam model team opus|sonnet     the team's model: free specialists restart on it, busy ones at their `tunedteam done`
   tunedteam close-all [--force]        close every window (lists unmerged work first)
   tunedteam off                        the owner closes this folder's team: lists unmerged work, asks for a yes
   tunedteam statusline                 Claude Code status line (JSON on stdin)
@@ -111,9 +112,10 @@ FABLE = {
             "task a specialist sent back as a blocker after 3 rounds without gain. Pick a free specialist (for a "
             "blocker: the one that has it), run `tunedteam model specialist-N fable` (its window restarts on Fable), "
             "then give it the task with what was already tried. The window returns to the team's model at its "
-            "`tunedteam done`. Every other task stays on the team's model.",
+            "`tunedteam done`. Every other task runs on Sonnet or Opus, picked as your role says.",
 }
 MODELS = ('fable', 'opus', 'sonnet')
+TEAM_MODELS = ('opus', 'sonnet')  # Fable goes to one task at a time, never to the whole team
 LANGUAGE = ("Language: reply to the owner in the language the owner writes in. "
             "Write to teammates in English.")
 WAIT = '{name} is waiting for you'
@@ -1032,8 +1034,13 @@ def model_cmd(args):
     specialist on the model; it keeps it over restarts and returns to the team's model at its `tunedteam done`."""
     team = team_name()
     cfg = config(team)
+    if args[:1] == ['team']:
+        if len(args) != 2 or args[1] not in TEAM_MODELS:
+            sys.exit(f"Usage: tunedteam model team {'|'.join(TEAM_MODELS)}")
+        return team_model(team, args[1])
     names = [n for _, n, _ in windows(team) if re.fullmatch(r'director|specialist-\d+', n)]
     if not args:
+        print(f"team: {cfg.get('model', 'opus')}")
         for n in names:
             print(f'{n}: {window_model(team, n, cfg)}')
         return
@@ -1049,6 +1056,36 @@ def model_cmd(args):
     set_window_model(team, name, new)
     restart(name)
     print(f"{name} runs on {new} until its `tunedteam done`; then back to the team's model ({cfg.get('model', 'opus')}).")
+
+
+def team_model(team, new):
+    """Change the team's model for a running team. Free specialists restart on it now; a busy one keeps its model
+    (pinned in models.json) until its `tunedteam done`, which drops the pin. A model given for one task stays."""
+    path = os.path.join(state_dir(team), 'config.json')
+    cfg = read_json(path, {})
+    old = cfg.get('model', 'opus')
+    if old == new:
+        return print(f"The team already runs on {new}.")
+    models_path = os.path.join(state_dir(team), 'models.json')
+    models = read_json(models_path, {})
+    now, later = [], []
+    for row in team_rows(team):
+        name, state = row[1], row[5]
+        if not name.startswith('specialist-') or models.get(name):
+            continue  # the director stays on Opus; a model given for one task stays until its done
+        if state in ('free', 'starting or stopped'):
+            now.append(name)
+        else:
+            models[name] = old
+            later.append(name)
+    cfg['model'] = new
+    write_json(path, cfg)
+    write_json(models_path, {n: m for n, m in models.items() if m != new})
+    print(f"The team's model: {new} (was {old}).")
+    for name in now:
+        restart(name)
+    if later:
+        print(f"On {old} until their `tunedteam done`: {', '.join(later)}.")
 
 
 def worktree_owners(team):
@@ -1697,10 +1734,15 @@ def save_window(d):
 
 
 def ctx_pct(tokens, model):
-    """Percent of the model's real window. Fable and Opus run on 1M tokens; for any model the larger of that
-    rule and what Claude Code reported counts, so a wrong 200k report never shrinks a 1M window."""
-    rule = 1_000_000 if 'opus' in model or 'fable' in model else 200_000
-    return round(tokens * 100 / max(rule, read_json(WINDOWS, {}).get(model, 0)))
+    """Percent of the model's real window. Fable, Opus and Sonnet 5.x run on 1M tokens; Fable and Opus always do,
+    so a wrong 200k report never shrinks their window. Any other model counts what Claude Code reported for it
+    when it has: a Sonnet held to 200k then restarts at 30% of 200k, not at a 300k it never reaches."""
+    reported = read_json(WINDOWS, {}).get(model, 0)
+    if 'opus' in model or 'fable' in model:
+        return round(tokens * 100 / max(1_000_000, reported))
+    old_sonnet = re.search(r'sonnet-(3|4-5|4-0|4-2|4$)', model)  # before Sonnet 4.6: 200k
+    rule = 1_000_000 if 'sonnet' in model and not old_sonnet else 200_000
+    return round(tokens * 100 / (reported or rule))
 
 
 def model_name(model):
@@ -1800,7 +1842,8 @@ def status():
     found = open_findings(team)
     plan = read_json(os.path.join(state_dir(team), 'plan.json'), {})
     use = ' '.join(f"{k} {w['pct']}%" for k, w in plan.items())
-    print(f"{team} · {time.strftime('%H:%M')} · {team_summary(rows)}" + (f' · {found} open findings' if found else '')
+    print(f"{team} · {time.strftime('%H:%M')} · team model {model_name(config(team).get('model', 'opus'))} · "
+          f"{team_summary(rows)}" + (f' · {found} open findings' if found else '')
           + (f' · plan {use}' if use else ''))
     print()
     print('| # | Window | Model | Branch | Worktree | Ctx | RAM | State | ETA | Doing |')
