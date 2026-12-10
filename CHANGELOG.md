@@ -13,6 +13,10 @@ What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
   get the rule at their next restart.
 - Context on Sonnet counts against its real 1M window, as on Opus, so a Sonnet specialist restarts at about
   300k tokens too. When Claude Code reports a smaller window for a Sonnet, that one counts.
+- The owner's own shell tab is called `Terminal` in the tab bar and the window title (it was `shell · last
+  resort`); commands still name it `shell`.
+- A new demo in the README shows the orchestration: tasks with a model each, worktrees, the full check, "ready to
+  merge", the director merging one by one, and `tunedteam tasks` in the Terminal tab.
 
 ## 0.2.48 (2026-11-27)
 

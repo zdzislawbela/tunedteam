@@ -408,14 +408,14 @@ def apply_skin(team, cfg):
 
 
 # The tab bar: a specialist's tab is a dot plus "S3", so 9 of them fit; no team name on the left and no index on
-# the director (the status line above has both); the window keeps its name (specialist-3),
+# the director (the status line above has both); the owner's shell shows as Terminal; the window keeps its name (specialist-3, shell),
 # which every command and address uses. The dot is the window's @state, set by `tunedteam tab-states`, which
 # tmux runs from status-right every 5 s: green works, red waits for the owner (a question or a permission
 # prompt, a sandbox one too), grey idle.
 DOT = ('#{?#{==:#{@state},work},#[fg=brightgreen],#{?#{==:#{@state},wait},#[fg=brightred],#[fg=colour250]}}'
        '●#[fg=default]')
 TAB = ('#{?#{m:specialist-*,#W},' + DOT + ' S#{s/specialist-//:window_name}'
-       + ',#{?#{==:#W,director},,#I }#W#{?#{==:#W,shell}, · last resort,}}')
+       + ',#{?#{==:#W,director},,#I }#{?#{==:#W,shell},Terminal,#W}}')
 
 
 def tab_bar():

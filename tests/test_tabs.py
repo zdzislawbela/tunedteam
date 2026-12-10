@@ -49,7 +49,7 @@ class TabsTest(unittest.TestCase):
         self.assertEqual(tabs['specialist-2'], '#[fg=brightred]●#[fg=default] S2')
         self.assertEqual(tabs['specialist-3'], '#[fg=colour250]●#[fg=default] S3')
         self.assertEqual(tabs['director'], 'director')
-        self.assertEqual(tabs['shell'], '4 shell · last resort')
+        self.assertEqual(tabs['shell'], '4 Terminal')
         right = self.tmux('show-options', '-gv', 'status-right').stdout
         self.assertIn('tab-states #S', right)
         self.assertEqual(self.tmux('show-options', '-gv', 'status-left').stdout.strip(), '')

@@ -8,9 +8,11 @@ specialists that each take a ticket to a merged branch.
 - **specialists**: each takes one ticket (code, design, copy, research) on its own branch
   and worktree, and is done when that branch is merged.
 
-![A director, 8 specialists and lazygit working on one request, one tab each](docs/demo.gif)
+![The director splits one request into 8 tasks, specialists work in their own worktrees, the director merges one by one](docs/demo.gif)
 
-A scripted demo on a made-up project: one tab per agent.
+A scripted demo on a made-up project: the director splits one request into tasks and picks a model for each,
+a specialist takes its task through a worktree, the full check and "ready to merge", the director merges one by
+one and asks you only what needs you, and the `Terminal` tab lists the tasks in progress.
 
 ## How one request flows
 
@@ -176,7 +178,7 @@ logged-out account. Then it asks for the number of specialists, their model, whe
 [Models](#models)), the lazygit tab, whether the Mac stays awake, who decides on push
 and release, whether to read notifications or only questions aloud, and what the team does
 when it has nothing to do (see below). The director
-answers in the language you write in; agents write to each other in English. Then the tabs open and you talk to the director (tab 0). The last tab, `shell · last resort`,
+answers in the language you write in; agents write to each other in English. Then the tabs open and you talk to the director (tab 0). The last tab, `Terminal`,
 is a plain terminal for you in the project folder, for when you have to type something yourself.
 With [lazygit](https://github.com/jesseduffield/lazygit) installed, the start asks about its tab: this repo (the default), this repo and the connected repos, or off. Lazygit opens a repo's main checkout, not a worktree.
 "Keep the Mac awake" runs `/usr/bin/caffeinate -i -d` for as long as the team runs: no system or display sleep, no tab, and it ends when the team closes.
