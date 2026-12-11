@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: tmux
+        run: command -v tmux || brew install tmux
       - name: Bills only what it should on ${{ inputs.account }}
         env:
           TUNED_ACCOUNT: ${{ inputs.account }}
