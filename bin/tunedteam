@@ -34,7 +34,7 @@ tasks to the specialists, who do the work. The other commands are for the agents
   tunedteam statusline                 Claude Code status line (JSON on stdin)
   tunedteam speak                      Claude Code hook: reads <speak> text or a wait aloud
 """
-import glob, json, os, re, shlex, shutil, subprocess, sys, time
+import fcntl, glob, json, os, re, shlex, shutil, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 ROLES = os.path.join(ROOT, 'roles')
@@ -43,9 +43,16 @@ TMUX = ['tmux', '-L', os.environ.get('TUNED_TMUX_SOCKET', 'tuned'), '-f', os.pat
 HOME = os.path.expanduser('~')
 CLAUDE_DIR = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.join(HOME, '.claude')
 CHECK_SLOTS = int(os.environ.get('TUNED_CHECK_MAX', 2))
-CHECK_PATTERN = os.environ.get('TUNED_CHECK_PATTERN', 'npm run check')
 DEV_MAX = int(os.environ.get('TUNED_DEV_MAX', 4))
-DEV_PATTERN = re.compile(os.environ.get('TUNED_DEV_PATTERN', r'\b(next|vite|nuxt|astro) dev\b|npm run dev\b'))
+# Dev servers by kind, read from the command line. TUNED_DEV_PATTERN adds one more kind (Other).
+DEV_KINDS = [
+    ('Node', r'\b(next|nuxt|astro|remix|wrangler|expo|svelte-kit) dev\b|\b(npm|pnpm|yarn|bun) (run )?(dev|start|serve)\b'
+             r'|\bvite(\.js)?(\s+(dev|serve)\b|\s*$|\s+--)|\bwebpack(-dev-server| serve)\b|\bng serve\b|\bnodemon\b'
+             r'|\breact-scripts start\b'),
+    ('Python', r'\b(uvicorn|gunicorn|hypercorn|daphne)\b|\bflask run\b|\bmanage\.py runserver\b|\bfastapi (dev|run)\b'
+               r'|\bstreamlit run\b|\bhttp\.server\b'),
+    ('Go', r'(^|/)air(\s|$)|\bgo run\b|\b(gow|wgo) run\b'),
+] + ([('Other', os.environ['TUNED_DEV_PATTERN'])] if os.environ.get('TUNED_DEV_PATTERN') else [])
 
 CONTROL = {
     'owner': "Control mode for this project: THE OWNER DECIDES. Release, push, deploy and changes to settings or "
@@ -1390,23 +1397,25 @@ def check(args):
         if sha:
             print(f'tunedteam check: skipped: passed on {sha[:12]} (same tree, same command; --force runs it)')
             return
-    running = lambda: len(run(['pgrep', '-fx', CHECK_PATTERN]).stdout.split())
-    waited = 0
-    while running() >= CHECK_SLOTS:
+    waited, slot = 0, take_check_slot()
+    while not slot:
         if timeout and waited >= timeout:
-            print(f'tunedteam check: still {running()} checks running after {waited} s (limit {CHECK_SLOTS}). '
+            print(f'tunedteam check: still {CHECK_SLOTS} checks running after {waited} s (limit {CHECK_SLOTS}). '
                   'Nothing ran, do not merge; try again later.', file=sys.stderr)
             sys.exit(3)
         if waited % 60 == 0:
-            print(f'tunedteam check: {running()} checks running (limit {CHECK_SLOTS}), waiting...', file=sys.stderr)
+            print(f'tunedteam check: {CHECK_SLOTS} checks running (limit {CHECK_SLOTS}), waiting...', file=sys.stderr)
         time.sleep(15)
         waited += 15
+        slot = take_check_slot()
     if not args:
         return
+    # The command and its children hold the slot too: it stays taken while any of them runs.
+    os.set_inheritable(slot.fileno(), True)
     if not state:
         os.execvp(args[0], args)
     try:
-        code = subprocess.run(args).returncode
+        code = subprocess.run(args, pass_fds=(slot.fileno(),)).returncode
     except KeyboardInterrupt:
         code = 130
     # Remember a pass only while the tree is still the one checked (a command that rewrites files proves nothing).
@@ -1415,6 +1424,21 @@ def check(args):
         passed[key] = state[2]
         write_json(passed_file, dict(list(passed.items())[-200:]))
     sys.exit(code)
+
+
+def take_check_slot():
+    """One of the Mac's CHECK_SLOTS check slots (a locked file, held until this process and the command it runs
+    end), or None when all are taken. It counts `tunedteam check` runs, whatever they run (npm, pytest, go test)."""
+    d = os.path.join(HOME, '.tunedteam', 'check-slots')
+    os.makedirs(d, exist_ok=True)
+    for n in range(CHECK_SLOTS):
+        f = open(os.path.join(d, f'{n}.lock'), 'w')
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            f.close()
+    return None
 
 
 RUN_HEAD = '#!/bin/sh\n# tunedteam owner-run: the commands waiting for the owner; the file removes itself after a clean run\nset -ex\n'
@@ -1845,6 +1869,10 @@ def status():
     print(f"{team} · {time.strftime('%H:%M')} · team model {model_name(config(team).get('model', 'opus'))} · "
           f"{team_summary(rows)}" + (f' · {found} open findings' if found else '')
           + (f' · plan {use}' if use else ''))
+    dev, docker = dev_servers(), docker_containers()
+    if dev or docker:
+        print('Mac: ' + ' · '.join(x for x in (
+            dev and f'dev servers {kinds_text(dev)} (limit {DEV_MAX})', docker and f'Docker {docker} containers') if x))
     print()
     print('| # | Window | Model | Branch | Worktree | Ctx | RAM | State | ETA | Doing |')
     print('|---|---|---|---|---|---|---|---|---|---|')
@@ -2096,16 +2124,46 @@ def machine_health():
     # Load a bit over the core count is normal with a full team; only a long queue slows everyone down.
     if load >= 150:
         alarms.append((load >= 200, f'CPU {load:.0f}%'))
-    # A dev server is a matching process whose parent does not match too (npm exec → node → next-server).
-    procs = [l.split(None, 2) for l in run(['ps', '-axo', 'pid=,ppid=,command=']).stdout.splitlines()]
-    dev = {p[0]: p[1] for p in procs if len(p) == 3 and DEV_PATTERN.search(p[2])}
-    servers = sum(1 for ppid in dev.values() if ppid not in dev)
+    dev = dev_servers()
+    servers = sum(dev.values())
     if servers > DEV_MAX:
-        alarms.append((True, f'{servers} dev servers (limit {DEV_MAX}): stop {servers - DEV_MAX}'))
+        alarms.append((True, f'{servers} dev servers ({kinds_text(dev)}; limit {DEV_MAX}): stop {servers - DEV_MAX}'))
     if not alarms:
         return paint(DIM, f'● Mac ok · {swap_text}')
     return '  '.join(paint(BOLD + ';' + (RED if red else YELLOW), '▲ ' + text) for red, text in alarms) + (
         '' if 'swap' in alarms[0][1] else paint(DIM, f'  {swap_text}'))
+
+
+def dev_servers():
+    """{kind: count} of the dev servers on the Mac, e.g. {'Node': 2, 'Python': 1}. A server is a matching process
+    whose parent does not match too (npm run dev → node → next-server is one Node server)."""
+    kinds = [(k, re.compile(rx)) for k, rx in DEV_KINDS]
+    dev = {}
+    for p in (l.split(None, 2) for l in run(['ps', '-axo', 'pid=,ppid=,command=']).stdout.splitlines()):
+        kind = len(p) == 3 and next((k for k, rx in kinds if rx.search(p[2])), None)
+        if kind:
+            dev[p[0]] = (p[1], kind)
+    out = {}
+    for ppid, kind in dev.values():
+        if ppid not in dev:
+            out[kind] = out.get(kind, 0) + 1
+    return out
+
+
+def docker_containers():
+    """Running Docker containers; 0 without Docker or with it stopped (never waits long for the daemon)."""
+    if not shutil.which('docker'):
+        return 0
+    try:
+        out = run(['docker', 'ps', '-q'], timeout=3)
+    except subprocess.TimeoutExpired:
+        return 0
+    return len(out.stdout.split()) if out.returncode == 0 else 0
+
+
+def kinds_text(dev):
+    """'Node 2, Python 1', in DEV_KINDS order."""
+    return ', '.join(f'{k} {dev[k]}' for k, _ in DEV_KINDS if dev.get(k))
 
 
 def top_ram(n=3):

@@ -15,6 +15,15 @@ What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
   300k tokens too. When Claude Code reports a smaller window for a Sonnet, that one counts.
 - The owner's own shell tab is called `Terminal` in the tab bar and the window title (it was `shell · last
   resort`); commands still name it `shell`.
+- Dev servers are counted by kind: Node (next, vite, nuxt, astro, npm/pnpm/yarn/bun dev or start, …), Python
+  (uvicorn, gunicorn, flask run, manage.py runserver, fastapi, streamlit) and Go (go run, air). The alarm names them
+  (`5 dev servers (Node 3, Python 1, Go 1; limit 4)`), `tunedteam status` shows them with the running Docker
+  containers, which do not count against the limit.
+- The limit of 2 full checks counts `tunedteam check` runs, whatever they run (npm, pytest, go test, make): it
+  counted only `npm run check` before.
+- GitHub Actions: the full test suite on macOS, and one check per Claude account type (Pro, Max, Team, Enterprise,
+  API key) with its own badge in the README: on a plan no window gets `ANTHROPIC_API_KEY`, on an API key account
+  the start warns that it costs money, and windows run on the account you picked.
 - A new demo in the README shows the orchestration: tasks with a model each, worktrees, the full check, "ready to
   merge", the director merging one by one, and `tunedteam tasks` in the Terminal tab.
 

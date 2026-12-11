@@ -1,0 +1,25 @@
+# One account type's safety check, called by account-*.yml (one workflow per account, so each gets its own badge).
+name: Account check
+
+on:
+  workflow_call:
+    inputs:
+      account:
+        description: pro, max, team, enterprise or api-key (the keys of ACCOUNTS in tests/test_accounts.py)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  account:
+    name: ${{ inputs.account }}
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bills only what it should on ${{ inputs.account }}
+        env:
+          TUNED_ACCOUNT: ${{ inputs.account }}
+        run: python3 -m unittest tests.test_accounts -v

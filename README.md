@@ -1,5 +1,7 @@
 # Tuned Team
 
+[![Tests](https://github.com/zdzislawbela/tunedteam/actions/workflows/tests.yml/badge.svg)](https://github.com/zdzislawbela/tunedteam/actions/workflows/tests.yml) [![Safe on Pro](https://github.com/zdzislawbela/tunedteam/actions/workflows/account-pro.yml/badge.svg)](https://github.com/zdzislawbela/tunedteam/actions/workflows/account-pro.yml) [![Safe on Max](https://github.com/zdzislawbela/tunedteam/actions/workflows/account-max.yml/badge.svg)](https://github.com/zdzislawbela/tunedteam/actions/workflows/account-max.yml) [![Safe on Team](https://github.com/zdzislawbela/tunedteam/actions/workflows/account-team.yml/badge.svg)](https://github.com/zdzislawbela/tunedteam/actions/workflows/account-team.yml) [![Safe on Enterprise](https://github.com/zdzislawbela/tunedteam/actions/workflows/account-enterprise.yml/badge.svg)](https://github.com/zdzislawbela/tunedteam/actions/workflows/account-enterprise.yml) [![API key](https://github.com/zdzislawbela/tunedteam/actions/workflows/account-api-key.yml/badge.svg)](https://github.com/zdzislawbela/tunedteam/actions/workflows/account-api-key.yml)
+
 Run 2-10 tickets at once with a team of Claude Code sessions: a director you talk to and
 specialists that each take a ticket to a merged branch.
 
@@ -158,6 +160,22 @@ in the project's `.env*` files, and the team rules tell agents to run their own 
 your yes. Project scripts that read the key from `.env.local` themselves are outside
 Tuned Team's reach: block them in the project (see your AGENTS.md).
 
+## Which accounts it is safe on
+
+Every push runs one check per Claude account type ([tests/test_accounts.py](tests/test_accounts.py)); the badges
+at the top show the result. A fake `claude` answers `auth status` as that account type, and each window's command is
+really started, with `ANTHROPIC_API_KEY` exported in the shell and in `.env.local`, to see what Claude Code would get.
+
+| Account | What is checked | Safe means |
+|---|---|---|
+| Pro, Max, Team, Enterprise | the plan is read right; `auth status` never sees the key; no window (director, specialists) gets `ANTHROPIC_API_KEY`; no warning | everything runs on your plan, nothing is billed to the paid API |
+| API key (Console) | the windows keep the key; the start warns that it costs money and names where the key came from | you pay per token, and you are told so before anything starts |
+| any | windows run on the account you picked (`~/.claude` or `~/.claude-*`), never on a `CLAUDE_CONFIG_DIR` left in tmux; a logged-out account logs in first or opens no window | work and private never mix |
+
+Not checked: Bedrock and Vertex (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`), and project scripts that
+read the key from `.env.local` themselves (see [Paid API key vs subscription](#paid-api-key-vs-subscription)).
+Run it locally: `python3 -m unittest tests.test_accounts`, or one account with `TUNED_ACCOUNT=max`.
+
 ## Use
 
 Anywhere:
@@ -203,7 +221,7 @@ specialists ~30%). A specialist shows three lines: its name, task and ETA with t
 version at the edge; where it works (`⎇ repo · branch · worktree folder`, with `(+1)` when it has more worktrees
 open; the team's repos while it has none); and the Mac. The director has
 `repo version branch │ model │ ctx %` as the top line; below it a line about the Mac: a grey `● Mac ok · swap 0.0 GB`, or
-only what needs you, with what to do (`▲ 5 dev servers (limit 4): stop 1`, `▲ CPU 160%`, and RAM only when
+only what needs you, with what to do (`▲ 5 dev servers (Node 3, Python 1, Go 1; limit 4): stop 1`, `▲ CPU 160%`, and RAM only when
 macOS itself is short of memory or swaps: `▲ RAM 44/48 GB, swap 3.2 GB · most RAM: Google Chrome 9 GB, VM 6 GB,
 claude 8 GB: close what you do not need`), measured at most every 10 s, and next to it your plan's use
 (`plan 5h 94% until 23:10 · week 41% until Mon 09:00`, yellow from 80%, red from 90%; for you only, no window

@@ -1,12 +1,13 @@
 """`tunedteam check` skips a command that passed on the same clean tree; release.sh skips a release with no
 new commits.   python3 -m unittest discover tests"""
-import os, shutil, subprocess, tempfile, unittest
+import atexit, os, shutil, subprocess, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, 'bin', 'tunedteam')
 ENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
            GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t',
-           TUNED_CHECK_PATTERN='tunedteam-test-no-such-check')
+           HOME=tempfile.mkdtemp())  # its own check slots, so the owner's running checks never hold a test up
+atexit.register(shutil.rmtree, ENV['HOME'], True)
 
 
 def sh(cwd, *cmd):
