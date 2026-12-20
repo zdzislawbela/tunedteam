@@ -82,11 +82,27 @@ class StatuslineTest(unittest.TestCase):
         lines = ANSI.sub('', out).splitlines()
         self.assertEqual(len(lines), 3)
         self.assertIn('specialist-1 · cart total · ETA ~16:00', lines[0])
-        self.assertIn('Fable │ ctx 12% │ tunedteam', lines[0])
+        self.assertIn('Fable │ ctx 12%', lines[0])  # the model on the first line, with the name and the task
+        self.assertNotIn('tunedteam', lines[0])
         self.assertEqual(lines[1], '⎇ shop · fix/cart · shop-worktrees.noindex/fix-cart (+1)')
         self.assertIn('swap', lines[2])
+        self.assertIn('tunedteam', lines[2])  # the version goes with the Mac line
         with open(os.path.join(self.tmp, '.tunedteam', 'windows.json')) as f:
             self.assertEqual(json.load(f), {'claude-fable-5-2': 1000000})
+
+    def test_a_narrow_window_keeps_the_model_on_the_first_line(self):
+        fe = self.repo('shop', 'master')
+        self.team(fe, [])
+        self.env['COLUMNS'] = '70'
+        data = {'cwd': fe, 'model': {'id': 'claude-sonnet-5-5', 'display_name': 'Sonnet 5.5'},
+                'context_window': {'context_window_size': 1000000, 'current_usage': {'input_tokens': 80000}}}
+        out = subprocess.run([BIN, 'statusline'], input=json.dumps(data), env=self.env,
+                             capture_output=True, text=True, check=True).stdout
+        lines = ANSI.sub('', out).splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertIn('specialist-1 · free', lines[0])
+        self.assertIn('Sonnet 5.5', lines[0])
+        self.assertNotIn('tunedteam 0', lines[0])
 
     def test_outside_a_team_only_the_cwd_repo(self):
         fe = self.repo('shop', 'master')

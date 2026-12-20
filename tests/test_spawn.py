@@ -189,6 +189,47 @@ class PromptTest(Base):
         self.assertIn('Fable (the largest model) is AUTOMATIC', self.prompt('director'))
 
 
+class InterruptTest(unittest.TestCase):
+    def test_ctrl_c_in_the_wizard_ends_quietly(self):
+        tt = load()
+        with mock.patch.object(tt, 'start', side_effect=KeyboardInterrupt), \
+                mock.patch.object(sys, 'argv', ['tunedteam']), \
+                contextlib.redirect_stdout(io.StringIO()) as out, \
+                self.assertRaises(SystemExit) as raised:
+            tt.main()
+        self.assertEqual(raised.exception.code, 130)
+        self.assertIn('Nothing started', out.getvalue())
+
+
+class ListStyleTest(unittest.TestCase):
+    """A pick list looks like Claude Code's own: a ❯ on the row, numbered options, a dim line with the keys."""
+    def setUp(self):
+        self.tt = load()
+        self.ansi = self.tt.ANSI
+
+    def view(self, i, numbered=True, mark=lambda k: ''):
+        options = [('a', 'Opus'), ('b', 'Sonnet')]
+        lines, _ = self.tt.list_view(options, i, 0, mark, numbered=numbered)
+        return [self.ansi.sub('', l) for l in lines]
+
+    def test_the_row_has_a_caret_and_a_number(self):
+        self.assertEqual(self.view(1), ['    1. Opus', '  ❯ 2. Sonnet'])
+
+    def test_a_tick_list_stays_unnumbered(self):
+        self.assertEqual(self.view(0, numbered=False, mark=lambda k: '[x] '), ['  ❯ [x] Opus', '    [x] Sonnet'])
+
+    def test_the_keys_line(self):
+        self.assertIn('Esc', self.ansi.sub('', self.tt.KEYS))
+        self.assertIn('↑/↓', self.ansi.sub('', self.tt.KEYS))
+
+    def test_a_bare_esc_cancels_and_a_digit_moves_the_caret(self):
+        self.assertEqual(self.tt.next_key(b'\x1b', lambda: False, lambda n: b''), 'cancel')
+        self.assertEqual(self.tt.next_key(b'\x1b', lambda: True, lambda n: b'[B'), 'down')
+        self.assertEqual(self.tt.next_key(b'2', lambda: False, lambda n: b''), 'digit:2')
+        self.assertEqual(self.tt.next_key(b'\r', lambda: False, lambda n: b''), 'enter')
+        self.assertEqual(self.tt.next_key(b'\x03', lambda: False, lambda n: b''), 'cancel')
+
+
 class AskTest(unittest.TestCase):
     def setUp(self):
         self.tt = load()
@@ -206,6 +247,43 @@ class AskTest(unittest.TestCase):
 
     def test_asks_again(self):
         self.assertEqual(self.limit('0\nmany\n2\n'), 2)
+
+
+class FoldTest(unittest.TestCase):
+    """The start's questions fold into one line once answered, also the two that are not pick lists."""
+    def setUp(self):
+        self.tt = load()
+
+    def run_(self, fn, lines, tty=True):
+        out = io.StringIO()
+        out.isatty = lambda: tty
+        with mock.patch.object(sys, 'stdin', io.StringIO(lines)), mock.patch.object(sys, 'stdout', out):
+            result = fn()
+        return result, out.getvalue()
+
+    def test_the_number_question_folds(self):
+        n, out = self.run_(lambda: self.tt.ask_limit({}), '\n')
+        self.assertEqual(n, 6)
+        self.assertIn('\033[4A\033[J', out)  # blank, title, hint and the typed line
+
+    def test_every_wrong_answer_is_one_line_more_to_fold(self):
+        _, out = self.run_(lambda: self.tt.ask_limit({}), 'x\n0\n3\n')
+        self.assertIn('\033[6A\033[J', out)
+
+    def test_no_folding_without_a_terminal(self):
+        _, out = self.run_(lambda: self.tt.ask_limit({}), '\n', tty=False)
+        self.assertNotIn('\033[4A', out)
+
+    def test_the_full_rights_warning_folds_into_the_answer(self):
+        ok, out = self.run_(self.tt.confirm_full, 'y\n')
+        self.assertTrue(ok)
+        self.assertIn('\033[6A\033[J', out)
+        self.assertIn('Full rights: ', out.split('\033[J')[-1])
+
+    def test_a_no_keeps_ask(self):
+        ok, out = self.run_(self.tt.confirm_full, 'n\n')
+        self.assertFalse(ok)
+        self.assertIn('ask you each time', out.split('\033[J')[-1])
 
 
 if __name__ == '__main__':

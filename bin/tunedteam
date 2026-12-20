@@ -584,20 +584,57 @@ def open_window(team, name, cfg, first=''):
 
 # ---------- the owner's command: ask, then start ----------
 
-def list_view(options, i, top, mark):
+ACCENT = '\033[94m'
+KEYS = '\033[2mEnter to select · ↑/↓ to navigate · 1-9 to jump · Esc to cancel\033[0m'
+KEYS_TICK = '\033[2mSpace to tick · Enter to confirm · ↑/↓ to navigate · Esc to cancel\033[0m'
+
+
+def list_view(options, i, top, mark, numbered=False):
     """The rows of a pick list that fit the terminal, scrolled so row i shows; labels cut to the width
-    (a wrapped line would break the redraw). Returns (lines, top)."""
+    (a wrapped line would break the redraw). Like Claude Code's own lists: a ❯ on the row, the options numbered.
+    Returns (lines, top)."""
     size = shutil.get_terminal_size()
-    rows = min(len(options), max(3, size.lines - 7))
+    rows = min(len(options), max(3, size.lines - 9))
     top = min(max(top, i - rows + 1), i)
     lines = []
     for k in range(top, top + rows):
-        label = mark(k) + options[k][1]
-        if len(label) > size.columns - 6:
-            label = label[:size.columns - 7] + '…'
+        label = (f'{k + 1}. ' if numbered else '') + mark(k) + options[k][1]
+        if len(label) > size.columns - 8:
+            label = label[:size.columns - 9] + '…'
         more = '↑' if k == top and top > 0 else '↓' if k == top + rows - 1 and top + rows < len(options) else ' '
-        lines.append(f'{more} \033[1m> {label}\033[0m' if k == i else f'{more}   {label}')
+        lines.append(f'{more} {ACCENT}❯ {label}\033[0m' if k == i else f'{more}   {label}')
     return lines, top
+
+
+def next_key(c, pending, read):
+    """What a key means in a pick list. c: the first byte; pending(): more bytes waiting (an arrow key sends
+    three); read(n): reads them. A lone Esc cancels."""
+    if c == b'\x1b':
+        if not pending():
+            return 'cancel'
+        c += read(2)
+    if c in (b'\r', b'\n'):
+        return 'enter'
+    if c in (b'\x1b[A', b'k'):
+        return 'up'
+    if c in (b'\x1b[B', b'j'):
+        return 'down'
+    if c == b' ':
+        return 'space'
+    if c in (b'\x03', b'q'):
+        return 'cancel'
+    if c.isdigit() and c != b'0':
+        return f'digit:{c.decode()}'
+    return 'other'
+
+
+def read_key(fd):
+    """One key from the terminal, as next_key names it; 'eof' at the end of input."""
+    import select as io_select
+    c = os.read(fd, 1)
+    if not c:
+        return 'eof'
+    return next_key(c, lambda: bool(io_select.select([fd], [], [], 0.05)[0]), lambda n: os.read(fd, n))
 
 
 STEP = 0
@@ -636,7 +673,8 @@ def select(question, options, default=None, hint=''):
     top, shown = 0, 0
     def draw():
         nonlocal top, shown
-        lines, top = list_view(options, i, top, lambda k: '')
+        lines, top = list_view(options, i, top, lambda k: '', numbered=True)
+        lines += ['', '  ' + KEYS]
         sys.stdout.write(f'\033[{shown}A' if shown else '')
         sys.stdout.write(''.join(f'\r\033[2K{l}\n' for l in lines))
         sys.stdout.flush()
@@ -645,19 +683,17 @@ def select(question, options, default=None, hint=''):
         tty.setcbreak(fd)
         draw()
         while True:
-            c = os.read(fd, 1)
-            if not c:
+            key = read_key(fd)
+            if key in ('eof', 'enter'):
                 break  # end of input: keep the highlighted option
-            if c == b'\x1b':
-                c += os.read(fd, 2)  # an arrow key: ESC [ A/B
-            if c in (b'\r', b'\n'):
-                break
-            if c in (b'\x1b[A', b'k'):
+            if key == 'up':
                 i = (i - 1) % len(options)
-            elif c in (b'\x1b[B', b'j'):
+            elif key == 'down':
                 i = (i + 1) % len(options)
-            elif c in (b'\x03', b'q'):
+            elif key == 'cancel':
                 raise KeyboardInterrupt
+            elif key.startswith('digit:') and int(key[6:]) <= len(options):
+                i = int(key[6:]) - 1
             draw()
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
@@ -687,6 +723,7 @@ def select_many(question, options, chosen=(), hint='Space ticks, Enter confirms'
     def draw():
         nonlocal top, shown
         lines, top = list_view(options, i, top, lambda k: '[x] ' if values[k] in ticked else '[ ] ')
+        lines += ['', '  ' + KEYS_TICK]
         sys.stdout.write(f'\033[{shown}A' if shown else '')
         sys.stdout.write(''.join(f'\r\033[2K{l}\n' for l in lines))
         sys.stdout.flush()
@@ -695,20 +732,16 @@ def select_many(question, options, chosen=(), hint='Space ticks, Enter confirms'
         tty.setcbreak(fd)
         draw()
         while True:
-            c = os.read(fd, 1)
-            if not c:
+            key = read_key(fd)
+            if key in ('eof', 'enter'):
                 break
-            if c == b'\x1b':
-                c += os.read(fd, 2)
-            if c in (b'\r', b'\n'):
-                break
-            if c in (b'\x1b[A', b'k'):
+            if key == 'up':
                 i = (i - 1) % len(options)
-            elif c in (b'\x1b[B', b'j'):
+            elif key == 'down':
                 i = (i + 1) % len(options)
-            elif c == b' ':
+            elif key == 'space':
                 ticked ^= {values[i]}
-            elif c in (b'\x03', b'q'):
+            elif key == 'cancel':
                 raise KeyboardInterrupt
             draw()
     finally:
@@ -856,7 +889,7 @@ def choose_folder():
     """First question: which project. Current folder (if a repo), recent teams, repos in ~/repos, or a typed path."""
     paths = repo_candidates()
     other = '__other__'
-    pick = select('Project folder:', [(d, d.replace(HOME, '~')) for d in paths] + [(other, 'Other folder…')])
+    pick = select('Project folder', [(d, d.replace(HOME, '~')) for d in paths] + [(other, 'Other folder…')])
     if pick == other:
         typed = ask_folder()
         if not os.path.isdir(typed):
@@ -893,17 +926,25 @@ def choose_repos(last):
 CAFFEINATE = '/usr/bin/caffeinate'
 
 
+def fold(lines):
+    """Wipe the last `lines` lines of an answered question from the screen (only on a terminal)."""
+    if sys.stdout.isatty():
+        sys.stdout.write(f'\033[{lines}A\033[J')
+
+
 def ask_limit(last):
     """The most specialists open at once: a typed number, Enter for the last answer."""
     default = last.get('max_specialists', DEFAULT_LIMIT)
-    step_open('Most specialists open at once', 'The director opens them one by one, as tasks come.')
+    lines = step_open('Most specialists open at once', 'The director opens them one by one, as tasks come.')
     while True:
         try:
             text = input(f'Number [{default}]: ').strip()
         except EOFError:
             text = ''
+        lines += 1  # the typed line
         if not text or (text.isdigit() and int(text) > 0):
             n = int(text or default)
+            fold(lines)
             answered('Most specialists', n)
             return n
 
@@ -935,8 +976,8 @@ def confirm_full():
         ok = input('Give the team full rights? [y/N] ').strip().lower() in ('y', 'yes')
     except EOFError:  # a script piped fewer answers: no yes
         ok = False
-    if not ok:
-        print('Keeping "ask you each time".')
+    fold(6)  # the blank line, the four lines above and the typed answer
+    answered('Full rights', 'yes, staging only' if ok else 'no, ask you each time')
     return ok
 
 
@@ -954,7 +995,7 @@ def trusted(path):
 
 
 def start():
-    print(f'\033[1mTuned Team {version()}\033[0m  \033[2m↑↓ choose · Enter confirm · q quit\033[0m')
+    print(f'\033[1mTuned Team {version()}\033[0m')
     notice = update_notice()
     if notice:
         print(notice)
@@ -2079,7 +2120,7 @@ def statusline():
         print(tail + SEP + HINTS)
     elif name:
         # A specialist, top to bottom: who it is, its task and ETA, with the model and context at the edge;
-        # where it works (its worktree, else the team's repos); then the Mac.
+        # where it works (its worktree, else the team's repos); then the Mac, with the tunedteam version at the edge.
         team = team_name()
         rep = read_json(os.path.join(state_dir(team), 'reports.json'), {}).get(name, {})
         task = rep.get('what', '') if rep and not rep.get('done') else ''
@@ -2087,9 +2128,11 @@ def statusline():
         left = paint(BOLD, name) + paint(DIM, ' · ') + (short(task, 50) if task else paint(DIM, 'free'))
         if eta:
             left += paint(DIM, ' · ETA ') + short(eta, 20)
-        print(spread(left, right, int(os.environ.get('COLUMNS') or 0)))
+        cols = int(os.environ.get('COLUMNS') or 0)
+        print(spread(left, SEP.join(x for x in (paint(DIM, model) if model else '', ctx) if x), cols))
         print(worktree_line(team, name, rep) or repos_text(repos))
-        print(SEP.join(x for x in (cached(team, 'health', 10, machine_health), plan_line(team)) if x))
+        mac = SEP.join(x for x in (cached(team, 'health', 10, machine_health), plan_line(team)) if x)
+        print(mac + SEP + tail if not cols else spread(mac, tail, cols, drop=True))
     else:
         print(out)
 
@@ -2457,7 +2500,11 @@ def main():
     a = sys.argv[1:]
     cmd = a[0] if a else ''
     if cmd == '':
-        start()
+        try:
+            start()
+        except KeyboardInterrupt:  # Ctrl-C or q in a question: the terminal is already back to normal
+            print('\nCancelled. Nothing started.')
+            sys.exit(130)
     elif cmd in ('--inside-out', 'inside-out'):
         print(open(os.path.join(ROOT, 'INSIDE-OUT.md')).read(), end='')
     elif cmd in ('--version', '-v', 'version'):
