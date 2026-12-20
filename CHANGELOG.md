@@ -2,7 +2,7 @@
 
 What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 
-## Unreleased
+## 0.2.49 (2026-12-20)
 
 - The team starts with the director alone. The director opens a specialist per task with
   `tunedteam add [--model M] "task"`, up to the limit you type at start (6 by default).
@@ -32,8 +32,6 @@ What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 - Fixed: Ctrl-C (or `q`) in a start question ended in a Python traceback; it now says "Cancelled. Nothing started."
   and exits with 130.
 - Fixed: with connected repos, a window's first message was read as one more `--add-dir` folder.
-
-## 0.2.49 (2026-12-06)
 
 - `tunedteam model team sonnet` (or `opus`) changes the team's model without a new team: free specialists restart
   on it at once, busy ones finish their task on the old one and switch at their `tunedteam done`. A Fable given for
