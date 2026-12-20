@@ -18,6 +18,13 @@ What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 - The start's questions look like Claude Code's own: a ❯ on the row, numbered options, a line with the keys under
   the list; a digit jumps to an option and Esc cancels. The number and the full-rights questions fold into one line
   like the others, and the folder step no longer shows a double colon.
+- README rewritten shorter, in full sentences: what Tuned Team is (a layer above Claude Code, which is the
+  harness), how it wraps Claude Code in tmux (the server, the sessions, one `claude` per window and what each
+  flag carries) in place of the request-flow diagram, and a comparison with Claude Code's own agent teams.
+- Both demos: the input box and status lines sit at the bottom of the window, as in Claude Code; the old demo
+  has no lazygit tab any more, and a specialist's status line matches the current one.
+- `Ctrl-b Q` closes the team of the window you press it in after a y/n, with no model and so no tokens; other
+  teams on the same tmux server keep running. `tunedteam close-session NAME` is what the key runs.
 - A second demo, `docs/demo-spawn.gif`: the director picks a model and plugins per task, spawns specialists and
   merges them one at a time (`docs/demo/spawn.py` draws it; the rebuild steps are in its docstring).
 - A specialist's status line keeps the model and context on the first line, next to its name and task; the
