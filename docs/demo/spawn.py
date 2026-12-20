@@ -8,7 +8,7 @@ Rebuild docs/demo-spawn.gif (macOS, needs ffmpeg):
 import json, sys
 import frames as F
 from frames import (BG, BORDER, COLS, CYAN, DIM, DOT_IDLE, DOT_WORK, FG, GREEN, MAGENTA, ROWS, SEPS, VER, W, H, OX, OY,
-                    YELLOW, Screen, log_rows, screen, status_line_parts, tool, wt)
+                    YELLOW, Screen, log_rows, status_line_parts, tool, wt)
 
 FPS, END, HOLD = 10, 31.0, 3.0
 REQUEST = 'Add a promo code field to checkout, and write the changelog for 1.5.'
@@ -137,7 +137,7 @@ def frame(t):
     typed = ''
     if who == 'director' and TYPE_A <= t < TYPE_B + 0.2:
         typed = REQUEST[:int(len(REQUEST) * min(1, (t - TYPE_A) / (TYPE_B - TYPE_A)))]
-    screen(s, t, who, typed, status(who, t), log_rows(LOGS[who], t, working(who, t)))
+    F.screen(s, t, who, typed, status(who, t), log_rows(LOGS[who], t, working(who, t)))
     tab_bar(s, t)
     chrome(s.ui, t)
     return {'g': s.runs(), 'ui': s.ui}

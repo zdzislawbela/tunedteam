@@ -1,5 +1,5 @@
 """Scripted Tuned Team demo: how the orchestration runs, in one terminal window with the team's tmux tab bar at
-the bottom (director | ● S1 .. ● S8 | 9 lazygit | 10 Terminal). The owner asks the director for a feature; the
+the bottom (director | ● S1 .. ● S8 | 9 Terminal). The owner asks the director for a feature; the
 director splits it into 8 tasks and picks a model for each; a specialist takes its task to a worktree, reports,
 runs the full check and says "ready to merge"; the director merges one by one and asks the owner only what needs
 the owner; the owner's own Terminal tab lists the tasks. Writes frames.json for render.swift.
@@ -238,22 +238,7 @@ DIRECTOR = [
     (25.8, 'plain', '  specialist-1, -2 and -5 restarted fresh and are free. The page, heart and e2e are next.'),
 ]
 
-COMMITS = [(0, '19bd3f4', 'Release 1.4.0'), (0, 'e41aa90', 'product grid: lazy images'),
-           (0, '7c1e0b2', 'checkout: retry payment once'),
-           (MERGE[0], '4fa07c3', "Merge branch 'feat/wishlist-db'"),
-           (MERGE[4], 'b8d2e61', "Merge branch 'fix/search-index'")]
-DIFFS = {
-    '4fa07c3': ("Merge branch 'feat/wishlist-db'", 'db/migrations/0042_wishlist.sql',
-                ['@@ -0,0 +1,18 @@', '+CREATE TABLE wishlist (', '+  user_id    uuid NOT NULL REFERENCES users,',
-                 '+  product_id uuid NOT NULL REFERENCES products,', '+  added_at   timestamptz DEFAULT now(),',
-                 '+  PRIMARY KEY (user_id, product_id)', '+);']),
-    'b8d2e61': ("Merge branch 'fix/search-index'", 'db/migrations/0043_search_index.sql',
-                ['@@ -0,0 +1,4 @@', '+CREATE EXTENSION IF NOT EXISTS pg_trgm;', '+CREATE INDEX products_name_trgm',
-                 '+  ON products USING gin (name gin_trgm_ops);']),
-}
-
-# Which tab is in front, and when.
-TABS = [(0, 'director'), (9.0, 'specialist-1'), (15.2, 'specialist-5'), (18.0, 'lazygit'), (20.4, 'director'),
+TABS = [(0, 'director'), (9.0, 'specialist-1'), (15.2, 'specialist-5'), (18.0, 'director'),
         (27.6, 'shell')]
 TERM_TYPE_A, TERM_TYPE_B, TERM_OUT = 28.0, 28.9, 29.3
 
@@ -292,13 +277,14 @@ def status_line_parts(t, ctx):
 
 
 def screen(s, t, who, typed, status_lines, rows):
-    """Transcript, Claude Code's effort hint, the input between two rules, then the status lines. The input
-    follows the transcript until the screen is full, then stays at the bottom. The last row is tmux's tab bar."""
-    room = ROWS - 1 - 4 - len(status_lines) - 2 - 1
-    shown = min(len(rows), room)
-    draw_log(s, 2, 1, COLS - 4, shown, rows, t)
-    r = 1 + shown + 2
-    s.put(r - 1, COLS - 20, '◐ medium · /effort', DIM)
+    """Transcript at the top; Claude Code's effort hint, the input between two rules and the status lines pinned to
+    the bottom, right above tmux's tab bar (the last row), as in a real window."""
+    block = 1 + 3 + len(status_lines) + 1           # effort hint, rule, input, rule, status lines, auto mode line
+    top = ROWS - 1 - block                           # the row of the effort hint
+    room = top - 1
+    draw_log(s, 2, 1, COLS - 4, min(len(rows), room), rows[-room:], t)
+    r = top + 1
+    s.put(top, COLS - 20, '◐ medium · /effort', DIM)
     tag = f' demo-shop.{who} ─'
     s.put(r, 0, '─' * (COLS - len(tag)), BORDER)
     s.put(r, COLS - len(tag), tag, DIM)
@@ -342,60 +328,15 @@ def specialist_view(s, i, t):
     ctx = 0 if fresh else min(29, 6 + int((t - st) * 1.6))
     left = [(f'specialist-{i + 1}', FG, True), (' · ', DIM, False)] + (
         [('free', DIM, False)] if fresh else [(task, FG, False), (' · ETA ', DIM, False), (eta, FG, False)])
-    right = [(model, DIM, False), SEPS, (f'ctx {ctx}%', GREEN if ctx < 25 else YELLOW, False), SEPS, VER]
+    right = [(model, DIM, False), SEPS, (f'ctx {ctx}%', GREEN if ctx < 25 else YELLOW, False)]
     gap = COLS - 4 - sum(len(x[0]) for x in left + right)
     where = [('demo-shop', FG, True), (' 1.4.0', DIM, False), (' main', MAGENTA, False)] if fresh else [
         ('⎇ ', DIM, False), ('demo-shop', FG, True), (' · ', DIM, False), (branch, MAGENTA, False),
         (' · ' + wt(branch), DIM, False)]
-    status = [left + [(' ' * gap, FG, False)] + right, where, status_line_parts(t, ctx)]
+    mac = status_line_parts(t, ctx)  # the tunedteam version at the edge of the Mac line, as statusline() prints it
+    gap2 = COLS - 4 - sum(len(x[0]) for x in mac + [VER])
+    status = [left + [(' ' * gap, FG, False)] + right, where, mac + [(' ' * gap2, FG, False), VER]]
     screen(s, t, f'specialist-{i + 1}', '', status, log_rows(log, t, working))
-
-
-def lazygit_view(s, t):
-    lw = 50
-    commits = [c for c in COMMITS if c[0] <= t][::-1]
-    branches = [('main', '')] + [(SPEC[i][1], '↑1') for i in range(8) if t >= st_of(i) + 1.0 and i not in DONE
-                                 or (i in DONE and t < DONE[i])]
-    h = ROWS - 2
-    panels = [('Status', 3), ('Files', 5), ('Local branches', 12), ('Commits', h - 3 - 5 - 12 - 3), ('Stash', 3)]
-    r = 0
-    for n, (title, ph) in enumerate(panels):
-        on = title == 'Commits'
-        s.box(0, r, lw, ph, GREEN if on else FG)
-        s.put(r, 1, f'[{n + 1}]─{title}', GREEN if on else FG, bold=on)
-        if title == 'Status':
-            s.put(r + 1, 1, '✓ ', GREEN)
-            s.put(r + 1, 3, 'demo-shop → main', FG)
-        elif title == 'Files':
-            s.put(r + 1, 1, 'No changed files', DIM)
-        elif title == 'Local branches':
-            for k, (b, ahead) in enumerate(branches[:ph - 2]):
-                s.put(r + 1 + k, 1, '*' if b == 'main' else ' ', GREEN)
-                s.put(r + 1 + k, 3, 'now' if b == 'main' else f'{1 + k % 4}m', DIM)
-                s.put(r + 1 + k, 7, b, GREEN if b == 'main' else FG)
-                s.put(r + 1 + k, 8 + len(b), ahead, YELLOW)
-            s.put(r + ph - 1, lw - 10, f' {len(branches)} of {len(branches)} ', FG)
-        elif title == 'Commits':
-            for k, (_, sha, msg) in enumerate(commits[:ph - 2]):
-                if k == 0:
-                    s.fill(r + 1, 1, lw - 2, SEL)
-                bg = SEL if k == 0 else None
-                s.put(r + 1 + k, 1, sha, YELLOW, bg)
-                s.put(r + 1 + k, 9, 'DS', CYAN, bg)
-                s.put(r + 1 + k, 12, msg, FG, bg, maxw=lw - 13)
-            s.put(r + ph - 1, lw - 10, f' 1 of {len(commits)} ', FG)
-        r += ph
-    mx, mw = lw, COLS - lw
-    s.box(mx, 0, mw, h, FG)
-    s.put(0, mx + 1, 'Patch', FG)
-    sha = commits[0][1]
-    subject, path, diff = DIFFS.get(sha, (commits[0][2], 'src/checkout/pay.ts', ['@@ -41,6 +41,9 @@']))
-    lines = [(f'commit {sha}', YELLOW), ('Author: Demo Shop <dev@demo-shop.test>', FG),
-             ('Date:   Thu Dec 10 15:21:07 2026', FG), ('', FG), ('    ' + subject, FG), ('', FG),
-             (f'diff --git a/{path} b/{path}', FG, True), (f'--- a/{path}', FG, True), (f'+++ b/{path}', FG, True)]
-    for k, l in enumerate(lines + [(d, CYAN if d.startswith('@@') else GREEN if d.startswith('+') else FG) for d in diff]):
-        s.put(1 + k, mx + 2, l[0], l[1], bold=len(l) > 2, maxw=mw - 4)
-    s.put(ROWS - 2, 0, 'Checkout: <space> | Merge: M | Rebase: r | Push: P | Pull: p | Keymap: ?', BLUE)
 
 
 TASKS_OUT = [
@@ -414,7 +355,7 @@ TASKS_OUT = [
 
 
 def terminal_view(s, t):
-    """The owner's own shell in the project folder: tab 10, Terminal."""
+    """The owner's own shell in the project folder: tab 9, Terminal."""
     prompt = [('~/repos/demo-shop', CYAN, False), (' main', MAGENTA, False), (' ❯ ', GREEN, True)]
     cmd = 'tunedteam tasks'
     typed = cmd[:int(len(cmd) * max(0, min(1, (t - TERM_TYPE_A) / (TERM_TYPE_B - TERM_TYPE_A))))]
@@ -439,7 +380,7 @@ def tab_bar(s, t):
     s.fill(r, 0, COLS, BARBG)
     now = active(t)
     tabs = [('director', None, 'director')] + [(f'specialist-{i + 1}', i, f'S{i + 1}') for i in range(8)] + [
-        ('lazygit', None, '9 lazygit'), ('shell', None, '10 Terminal')]
+        ('shell', None, '9 Terminal')]
     c = 0
     for k, (name, i, label) in enumerate(tabs):
         if k:
@@ -470,8 +411,6 @@ def frame(t):
     now = active(t)
     if now == 'director':
         director_view(s, t)
-    elif now == 'lazygit':
-        lazygit_view(s, t)
     elif now == 'shell':
         terminal_view(s, t)
     else:
