@@ -35,7 +35,21 @@ fi
 git -C "$here" push origin "v$v"
 
 url="https://github.com/zdzislawbela/tunedteam/archive/refs/tags/v$v.tar.gz"
-sha=$(curl -fsSL "$url" | shasum -a 256 | cut -d' ' -f1)
+# The tarball must really download: a failed curl in a pipe would hash nothing and push a broken formula.
+tarball=$(mktemp)
+ok=
+for try in 1 2 3 4 5; do
+  if curl -fsSL --max-time 120 -o "$tarball" "$url" && [ -s "$tarball" ]; then ok=1; break; fi
+  echo "Download of $url failed (try $try), retrying." >&2
+  sleep 10
+done
+if [ -z "$ok" ]; then
+  rm -f "$tarball"
+  echo "Could not download $url: the tag is pushed, the formula is not changed. Run sh release.sh $v again." >&2
+  exit 1
+fi
+sha=$(shasum -a 256 "$tarball" | cut -d' ' -f1)
+rm -f "$tarball"
 sed -i '' -e "s|^  url \".*\"|  url \"$url\"|" -e "s|^  sha256 \".*\"|  sha256 \"$sha\"|" "$tap/Formula/tunedteam.rb"
 git -C "$tap" add -A
 git -C "$tap" commit -q -m "tunedteam $v"
