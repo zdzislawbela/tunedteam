@@ -481,15 +481,16 @@ def frame(t):
     return {'g': s.runs(), 'ui': s.ui}
 
 
-frames, last, refs = [], None, []
-for k in range(int(END * FPS)):
-    f = frame(k / FPS)
-    key = json.dumps(f)
-    if key != last:
-        frames.append(f)
-        last = key
-    refs.append(len(frames) - 1)
-refs += [refs[-1]] * int(HOLD * FPS)
-json.dump({'W': W, 'H': H, 'ox': OX, 'oy': OY, 'cols': COLS, 'rows': ROWS, 'bg': BG,
-           'frames': frames, 'refs': refs}, open(sys.argv[1], 'w'))
-print(f'{COLS}x{ROWS} grid, {len(refs)} frames, {len(frames)} unique')
+if __name__ == '__main__':
+    frames, last, refs = [], None, []
+    for k in range(int(END * FPS)):
+        f = frame(k / FPS)
+        key = json.dumps(f)
+        if key != last:
+            frames.append(f)
+            last = key
+        refs.append(len(frames) - 1)
+    refs += [refs[-1]] * int(HOLD * FPS)
+    json.dump({'W': W, 'H': H, 'ox': OX, 'oy': OY, 'cols': COLS, 'rows': ROWS, 'bg': BG,
+               'frames': frames, 'refs': refs}, open(sys.argv[1], 'w'))
+    print(f'{COLS}x{ROWS} grid, {len(refs)} frames, {len(frames)} unique')

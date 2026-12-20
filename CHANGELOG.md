@@ -15,6 +15,15 @@ What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 - `tunedteam add --plugins A,B` starts a specialist with only those plugins on (the rest are off in its window,
   which keeps their skills out of its context); `tunedteam skills` lists what can be given. Plugins synced from
   your Claude account (`@synced`) are not in the list yet and stay on.
+- The start's questions look like Claude Code's own: a ❯ on the row, numbered options, a line with the keys under
+  the list; a digit jumps to an option and Esc cancels. The number and the full-rights questions fold into one line
+  like the others, and the folder step no longer shows a double colon.
+- A second demo, `docs/demo-spawn.gif`: the director picks a model and plugins per task, spawns specialists and
+  merges them one at a time (`docs/demo/spawn.py` draws it; the rebuild steps are in its docstring).
+- A specialist's status line keeps the model and context on the first line, next to its name and task; the
+  tunedteam version moves to the line with the Mac.
+- Fixed: Ctrl-C (or `q`) in a start question ended in a Python traceback; it now says "Cancelled. Nothing started."
+  and exits with 130.
 - Fixed: with connected repos, a window's first message was read as one more `--add-dir` folder.
 
 ## 0.2.49 (2026-12-06)

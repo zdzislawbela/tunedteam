@@ -12,6 +12,10 @@ specialists that each take a ticket to a merged branch.
 
 ![The director splits one request into 8 tasks, specialists work in their own worktrees, the director merges one by one](docs/demo.gif)
 
+The director opens a specialist per task, each on its own model and with only the plugins it needs, then merges them one at a time:
+
+![The director picks a model and plugins per task, spawns two specialists and merges them one by one](docs/demo-spawn.gif)
+
 A scripted demo on a made-up project: the director splits one request into tasks and picks a model for each,
 a specialist takes its task through a worktree, the full check and "ready to merge", the director merges one by
 one and asks you only what needs you, and the `Terminal` tab lists the tasks in progress.
@@ -188,7 +192,7 @@ The first question is the project folder: the current one (if it is a git repo),
 projects you ran a team in, then repos in `~/repos`, or any folder you type.
 
 Every question is a numbered step: a title, one line saying what it decides, and a list you pick from with
-the arrow keys and Enter. An answered step folds into one line (`✓ Most specialists: 6`), so the answers so far
+the arrow keys and Enter, as in Claude Code (a digit jumps to an option, Esc cancels). An answered step folds into one line (`✓ Most specialists: 6`), so the answers so far
 stay on screen. It lists your Claude accounts (`~/.claude`, every `~/.claude-*` folder and your own
 `CLAUDE_CONFIG_DIR`, e.g. work and private), asks which one to use (with one account it
 skips the question) and logs it in first if needed, so no window opens on a
