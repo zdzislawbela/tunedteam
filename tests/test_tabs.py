@@ -54,6 +54,24 @@ class TabsTest(unittest.TestCase):
         self.assertIn('tab-states #S', right)
         self.assertEqual(self.tmux('show-options', '-gv', 'status-left').stdout.strip(), '')
 
+    def test_prefix_q_closes_the_team_after_a_yes_without_the_model(self):
+        subprocess.run(['python3', '-c', 'import importlib.machinery as m, importlib.util as u, sys;'
+                        f'l = m.SourceFileLoader("tt", {BIN!r}); t = u.module_from_spec(u.spec_from_loader("tt", l));'
+                        'l.exec_module(t); t.tab_bar()'], env=self.env, check=True)
+        key = [l for l in self.tmux('list-keys', '-T', 'prefix').stdout.splitlines() if ' Q ' in l]
+        self.assertEqual(len(key), 1, key)
+        self.assertIn('confirm-before', key[0])
+        self.assertIn('close-session #S', key[0])
+        # the command the key runs: closes the named session after 3 s, whatever the pane's directory
+        out = subprocess.run([BIN, 'close-session', 't'], env=self.env, capture_output=True, text=True, cwd='/')
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('Closing team t', out.stdout)
+        # a team that is not running is left alone, and another team's session is not touched
+        self.tmux('new-session', '-d', '-s', 'other', 'exec sleep 100')
+        out = subprocess.run([BIN, 'close-session', 'nope'], env=self.env, capture_output=True, text=True, cwd='/')
+        self.assertIn('not running', out.stdout)
+        self.assertEqual(self.tmux('has-session', '-t', '=other').returncode, 0)
+
     def test_waiting_without_a_prompt_is_idle(self):
         self.session('specialist-1', 'waiting')
         subprocess.run([BIN, 'tab-states', 't'], env=self.env, check=True)

@@ -32,6 +32,7 @@ tasks to the specialists, who do the work. The other commands are for the agents
   tunedteam model team opus|sonnet     the team's model: free specialists restart on it, busy ones at their `tunedteam done`
   tunedteam close-all [--force]        close every window (lists unmerged work first)
   tunedteam off                        the owner closes this folder's team: lists unmerged work, asks for a yes
+  Ctrl-b Q                             the same from any window, no model: asks y/n, closes only the team you press it in
   tunedteam statusline                 Claude Code status line (JSON on stdin)
   tunedteam speak                      Claude Code hook: reads <speak> text or a wait aloud
 """
@@ -432,6 +433,10 @@ def tab_bar():
                           ('window-status-separator', ' | '), ('status-interval', '5'), ('status-left', ''),
                           ('status-right', f'#({me_cmd} tab-states #S)Ctrl-b w: all windows')):
         tmux('set-option', '-g', option, value)
+    # Ctrl-b Q closes the team of the session it is pressed in (#S): other teams on the server keep running.
+    # No model involved, so no tokens. Unmerged work stays on disk; the prompt says so.
+    tmux('bind-key', 'Q', 'confirm-before', '-p', 'Close team #S? Every window stops, work on disk stays (y/n)',
+         f'run-shell "{me_cmd} close-session #S"')
 
 
 def tab_state(pid):
@@ -1633,6 +1638,13 @@ def off():
     close_team(team)
 
 
+def close_session(team):
+    """Close the named team's session (the Ctrl-b Q key): no directory or environment needed, only the name."""
+    if tmux('has-session', '-t', f'={team}').returncode != 0:
+        return print(f'Team {team} is not running.')
+    close_team(team)
+
+
 def close_team(team):
     print(f'Closing team {team}.')
     # In the background after 3 s: run from a team window, the kill would otherwise cut this command short.
@@ -2552,6 +2564,8 @@ def main():
         restart(a[1])
     elif cmd == 'model':
         model_cmd(a[1:])
+    elif cmd == 'close-session' and len(a) > 1:
+        close_session(a[1])
     elif cmd == 'close-all':
         close_all('--force' in a)
     elif cmd == 'off':
