@@ -27,7 +27,7 @@ flowchart LR
   s1 -- "ready to merge<br>branch + commit" --> director
   s2 -- "blocked: park,<br>take other work" --> state[("team state<br>tasks, findings,<br>parked")]
   director -- "merges one by one" --> main["main"]
-  main -- "at most once an hour" --> release["release"]
+  main -- "only when you say release" --> release["release"]
   director -- "only what needs you" --> you
 ```
 
@@ -188,17 +188,15 @@ The first question is the project folder: the current one (if it is a git repo),
 projects you ran a team in, then repos in `~/repos`, or any folder you type.
 
 Every question is a numbered step: a title, one line saying what it decides, and a list you pick from with
-the arrow keys and Enter. An answered step folds into one line (`✓ Specialists: 8`), so the answers so far
+the arrow keys and Enter. An answered step folds into one line (`✓ Most specialists: 6`), so the answers so far
 stay on screen. It lists your Claude accounts (`~/.claude`, every `~/.claude-*` folder and your own
 `CLAUDE_CONFIG_DIR`, e.g. work and private), asks which one to use (with one account it
 skips the question) and logs it in first if needed, so no window opens on a
-logged-out account. Then it asks for the number of specialists, their model, when a specialist gets Fable (see
-[Models](#models)), the lazygit tab, whether the Mac stays awake, who decides on push
-and release, whether to read notifications or only questions aloud, and what the team does
-when it has nothing to do (see below). The director
-answers in the language you write in; agents write to each other in English. Then the tabs open and you talk to the director (tab 0). The last tab, `Terminal`,
+logged-out account. Then it asks for the most specialists open at once (6 by default), the highest model the
+director may pick (see [Models](#models)), whether the Mac stays awake,
+database rights, and whether the director says its questions aloud. The director
+answers in the language you write in; agents write to each other in English. Then the director opens and you talk to it (tab 0). The team starts with no specialists: the director opens one per task, up to your limit. The last tab, `Terminal`,
 is a plain terminal for you in the project folder, for when you have to type something yourself.
-With [lazygit](https://github.com/jesseduffield/lazygit) installed, the start asks about its tab: this repo (the default), this repo and the connected repos, or off. Lazygit opens a repo's main checkout, not a worktree.
 "Keep the Mac awake" runs `/usr/bin/caffeinate -i -d` for as long as the team runs: no system or display sleep, no tab, and it ends when the team closes.
 Tabs of your own go in `~/.tunedteam/tabs`, one per line as `name: command` (e.g. `logs: npm run logs`):
 each opens as a shell with the command typed in, so your aliases work.
@@ -248,27 +246,28 @@ Some are enforced by tunedteam, the rest are instructions the agents follow:
 | a window starts fresh past its restart point (director ~20%, specialists ~30%) | a hook tells the window when it passes it (the model can't see its own status line); the restart itself is done by the agent |
 | one task per specialist, one branch per task, every task on its own files | the role |
 | at most 4 dev servers, headless browsers | the role |
-| when the team decides, at most one release an hour | the role (a hard limit belongs in the project's own release script) |
+| release only when you say "release"; the director never releases on its own | the role, and the control mode in every prompt |
+| a specialist never merges on its own: it sends "ready to merge", waits for the director's go, and the director lets one merge at a time | the role |
 | messages only when the receiver must act, no "ok" or "thanks" | the role |
 | nobody holds a blocked task: after about a minute without your answer, or after "goodnight", the task is parked and the specialist takes other work; your questions wait for you in one list | the role, `tunedteam park` |
 | no specialist waits for you: questions go to the director, who decides; what only you can give comes in one message, with a fix that stops it coming back | the role, `tunedteam allow` |
 
 ## When there is nothing to do
 
-The last question at start: wait for your tasks (the default), or **test and fix**. In test and fix, the
+The team waits for your tasks. Say "test and fix" to the director for **test and fix**: the
 director gives free specialists a sweep each (UI screens, behavior and edge cases, API, performance,
 architecture). A sweep fixes nothing: every problem goes to `tunedteam findings`. Open findings go out as
 fix tasks, most severe first, and the split follows the queue: under 3 open, the free specialists sweep;
 3 to 10, at most one sweeps; over 10, everybody fixes. A finding that needs the architecture changed comes
 to you as one decision. Sweeps use your plan while you are away: pick it when you want that. Past 80% of
 your plan's 5-hour or weekly limit the sweeps stop until it resets. Say "test and fix" or "wait" to the
-director to switch while the team runs (`tunedteam idle test|wait`); the next start remembers it.
+director to switch while the team runs (`tunedteam idle test|wait`); a new start waits again.
 
 ## Releases
 
-Who pushes and releases is the third question at start: you (the default) or the team. When the
-team decides, the director releases at most once an hour, all merged commits together: every
-release is a deploy, and a release per merge fills the hosting's deployment storage.
+The director releases only when you say "release", all merged commits together: every release is a deploy,
+and a release per merge fills the hosting's deployment storage. You push by hand; the director gives you the exact
+command. Finished branches are merged into the base branch through the director, one at a time.
 
 ## Scheduled commands
 
@@ -305,7 +304,8 @@ director uses the same command when you ask for something recurring.
 | `tunedteam check [--timeout S] [--force] CMD` | runs the full check once one of the 2 machine slots is free (exit 3: no slot, nothing ran); skips it when the same command already passed on the same clean tree (`--force` runs it) |
 | `tunedteam worktrees [prune]` | the team's worktrees: owner, branch, state and age; `prune` removes only the merged, clean and unused ones with their branches |
 | `tunedteam done [--force]` | task merged: the window restarts with a fresh context; refuses while a worktree this window made or its branch is still there (`--force`: the work went to another window) |
-| `tunedteam add` | opens one more specialist |
+| `tunedteam add [--model M] [--plugins A,B] ["TASK"]` | opens a specialist and gives it the task; refuses above your limit. `--plugins`: only those plugins are on in its window |
+| `tunedteam skills` | the plugins and skills a specialist can be given |
 | `tunedteam restart NAME\|self` | restarts a window with a fresh context; first waits for its running subagents, at most 10 minutes |
 | `tunedteam model [specialist-N fable\|opus\|sonnet]` | restarts a specialist on that model until its `tunedteam done`; no arguments: the team's model, then each window's |
 | `tunedteam model team opus\|sonnet` | changes the team's model: free specialists restart on it, busy ones switch at their `tunedteam done` |
@@ -352,7 +352,7 @@ for text with Polish letters.
 
 ## Models
 
-The director always runs on Opus. The specialists run on the team's model, picked at start: Opus or Sonnet.
+The director always runs on Opus. The director picks the model of every specialist, task by task.
 `tunedteam model team sonnet` (or `opus`) changes it for a running team: free specialists restart on it at
 once, busy ones keep theirs until their `tunedteam done`.
 
@@ -361,13 +361,9 @@ copy, screenshot retakes, cleanup, small UI fixes), Opus for live or realtime fe
 security and logic across many files. It switches only a free specialist, with
 `tunedteam model specialist-N sonnet|opus`; a busy window never restarts just to change its model.
 
-Fable, the largest model, goes to one specialist for one task. The start asks when:
-
-- **only when you ask**: say "give this to Fable" and the director switches a free specialist to Fable
-  and gives it the task;
-- **also on its own**: the director does the same for a task that needs the largest model (an
-  architecture decision, a change across several repos, a task a specialist sent back as a blocker after
-  3 rounds without gain).
+Fable, the largest model, goes to one specialist for one task, and only when you pick it at start as the highest
+model. The director then uses it on its own for a task that needs it (an architecture decision, a change across
+several repos, a task a specialist sent back as a blocker after 3 rounds without gain).
 
 The switch is `tunedteam model specialist-N fable`: the window restarts on Fable, keeps it over restarts,
 and returns to the team's model at its `tunedteam done`. `tunedteam status` shows every window's model.
@@ -384,7 +380,7 @@ The extra goes on coordination: every message wakes its receiver over its whole 
 director reads the reports. The rules keep it down: messages only when the receiver must act, no
 acknowledgements, and a check that already passed on the same tree is not run again.
 
-To use less of your plan: Sonnet for the specialists (asked at start), fewer specialists, and a
+To use less of your plan: Sonnet for the specialists (`tunedteam model team sonnet`), a lower limit of specialists, and a
 plain session for a single small task.
 
 ## When not to use it

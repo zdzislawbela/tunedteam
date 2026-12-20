@@ -1,4 +1,4 @@
-"""The start's own steps: the lazygit tab, keeping the Mac awake, and the model a window starts on.
+"""The start's own steps: keeping the Mac awake, and the model a window starts on.
 python3 -m unittest discover tests"""
 import importlib.machinery, importlib.util, io, json, os, shutil, sys, tempfile, unittest
 from unittest import mock
@@ -11,36 +11,6 @@ def load():
     tt = importlib.util.module_from_spec(importlib.util.spec_from_loader('tunedteam', loader))
     loader.exec_module(tt)
     return tt
-
-
-class ChooseLazygitTest(unittest.TestCase):
-    def setUp(self):
-        self.tt = load()
-
-    def answer(self, line, repos=('/r/api',), last=None, installed=True):
-        with mock.patch.object(self.tt.shutil, 'which', return_value='/bin/lazygit' if installed else None), \
-                mock.patch.object(sys, 'stdin', io.StringIO(line)):
-            return self.tt.choose_lazygit(list(repos), last or {})
-
-    def test_no_lazygit_no_question(self):
-        self.assertEqual(self.answer('1\n', installed=False), 'off')
-
-    def test_enter_means_this_repo(self):
-        self.assertEqual(self.answer('\n'), 'repo')
-
-    def test_connected_repos_too(self):
-        self.assertEqual(self.answer('2\n'), 'all')
-
-    def test_off(self):
-        self.assertEqual(self.answer('3\n'), 'off')
-        self.assertEqual(self.answer('2\n', repos=()), 'off')  # no connected repos: this repo, off
-
-    def test_enter_keeps_the_last_answer(self):
-        self.assertEqual(self.answer('\n', last={'lazygit': 'off'}), 'off')
-        self.assertEqual(self.answer('\n', last={'lazygit_repos': True}), 'all')  # the answer of versions before 0.2.39
-
-    def test_all_without_connected_repos_falls_back_to_this_repo(self):
-        self.assertEqual(self.answer('\n', repos=(), last={'lazygit': 'all'}), 'repo')
 
 
 class ChooseAwakeTest(unittest.TestCase):

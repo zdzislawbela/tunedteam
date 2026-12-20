@@ -90,7 +90,7 @@ teams. The rest of this page is how each of those works.
   opened later. So it works in any terminal and never leaks into another team.
 - **Windows start 0.3 s apart.** A dozen Claude Code sessions starting in the same second
   choke the machine.
-- **Extra tabs:** `lazygit` if installed, your own tabs from `~/.tunedteam/tabs` (typed into a
+- **Extra tabs:** your own tabs from `~/.tunedteam/tabs` (typed into a
   shell, so aliases work), and `shell` last: a plain terminal for long or interactive commands.
   Short commands from the director can also go into its own window with `!`.
 

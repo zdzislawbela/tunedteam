@@ -2,6 +2,21 @@
 
 What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 
+## Unreleased
+
+- The team starts with the director alone. The director opens a specialist per task with
+  `tunedteam add [--model M] "task"`, up to the limit you type at start (6 by default).
+- The director always picks the model of each specialist; the start asks only for the highest one it may pick (Opus or Fable).
+- Gone from the start: the lazygit tab, the specialists' model and the "nothing to do" question
+  (`tunedteam idle` still switches test and fix).
+- A specialist never merges on its own: it sends "ready to merge", waits for the director's go and reports
+  "merged", so two merges never overlap.
+- The director releases only when you say "release". The start no longer asks who decides on push and release.
+- `tunedteam add --plugins A,B` starts a specialist with only those plugins on (the rest are off in its window,
+  which keeps their skills out of its context); `tunedteam skills` lists what can be given. Plugins synced from
+  your Claude account (`@synced`) are not in the list yet and stay on.
+- Fixed: with connected repos, a window's first message was read as one more `--add-dir` folder.
+
 ## 0.2.49 (2026-12-06)
 
 - `tunedteam model team sonnet` (or `opus`) changes the team's model without a new team: free specialists restart

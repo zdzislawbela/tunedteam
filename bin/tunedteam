@@ -25,7 +25,8 @@ tasks to the specialists, who do the work. The other commands are for the agents
   tunedteam check [--timeout S] [--force] CMD..  run the full check once one of the 2 machine slots is free;
                                        skipped when CMD already passed on the same clean tree (--force runs it)
   tunedteam done [--force]             task merged, worktree and branch gone: restart this window fresh (--force: work handed on)
-  tunedteam add                        open one more specialist
+  tunedteam add [--model M] [--plugins A,B] ["TASK"]  open a specialist, the task as its first message (up to the owner's limit)
+  tunedteam skills                     the plugins and skills a specialist can be given
   tunedteam restart NAME               restart a window with a fresh context
   tunedteam model [NAME MODEL]         restart a specialist on fable, opus or sonnet until its `tunedteam done` (no args: list)
   tunedteam model team opus|sonnet     the team's model: free specialists restart on it, busy ones at their `tunedteam done`
@@ -54,17 +55,10 @@ DEV_KINDS = [
     ('Go', r'(^|/)air(\s|$)|\bgo run\b|\b(gow|wgo) run\b'),
 ] + ([('Other', os.environ['TUNED_DEV_PATTERN'])] if os.environ.get('TUNED_DEV_PATTERN') else [])
 
-CONTROL = {
-    'owner': "Control mode for this project: THE OWNER DECIDES. Release, push, deploy and changes to settings or "
-             "permissions wait for a yes from the owner, given after you show the exact repo, branch and commits. "
-             "The owner pushes by hand: give them the exact command.",
-    'team': "Control mode for this project: THE TEAM DECIDES. The director releases on its own, at most once an hour: "
-            "it collects the commits merged since the last release and ships them in one release (every release is a "
-            "deploy, and each deploy fills the hosting's storage); with no commits since the last release, it skips the "
-            "release. The team decides each step itself. Permission prompts "
-            "and sandbox blocks the team cannot get past go to the owner through the director, with a fix that "
-            "stops them coming back.",
-}
+CONTROL = ("Control mode for this project: THE OWNER DECIDES. Merging a finished branch into the base branch is routine "
+           "(through the director, see your role). Release, push, deploy and changes to settings or permissions wait "
+           'for a yes from the owner, given after you show the exact repo, branch and commits; release only when the '
+           'owner says "release", never on your own. The owner pushes by hand: give them the exact command.')
 SPEAK = {
     'all': "Reading aloud is ON for everything: end each reply to the owner with <speak>1-2 plain spoken sentences: "
            "what happened or what you need</speak>. Put only plain words inside it; write numbers as digits "
@@ -121,6 +115,7 @@ FABLE = {
             "then give it the task with what was already tried. The window returns to the team's model at its "
             "`tunedteam done`. Every other task runs on Sonnet or Opus, picked as your role says.",
 }
+DEFAULT_LIMIT = 6
 MODELS = ('fable', 'opus', 'sonnet')
 TEAM_MODELS = ('opus', 'sonnet')  # Fable goes to one task at a time, never to the whole team
 LANGUAGE = ("Language: reply to the owner in the language the owner writes in. "
@@ -281,10 +276,11 @@ def handover_path(team):
 
 def team_lines(name, cfg, team):
     """Which team this window is in and who it works with, from the windows that are open now."""
-    specs = numbers(team, 'specialist') or list(range(1, cfg['specialists'] + 1))
+    specs = numbers(team, 'specialist') or list(range(1, cfg.get('specialists', 0) + 1))
     mates = [address(team, n) for n in ['director'] + [f'specialist-{k}' for k in specs] if n != name]
-    out = (f"Your team: {team} (project {cfg['cwd']}). You are {address(team, name)}. "
-           f"Your teammates: {', '.join(mates)}.")
+    who = f"Your teammates: {', '.join(mates)}." if mates else (
+        f"No specialists are open yet: open one per task with `tunedteam add`, its window is {team}.specialist-N.")
+    out = f"Your team: {team} (project {cfg['cwd']}). You are {address(team, name)}. {who}"
     if cfg.get('repos'):
         out += (f" Connected repos, part of the same work: {', '.join(cfg['repos'])}. A task may need changes in "
                 "several of them: say which repo each part belongs to. Read each repo's CLAUDE.md or README for how to "
@@ -302,10 +298,10 @@ def prompt_file(team, name, cfg):
     parts = [open(os.path.join(ROLES, 'team.md')).read(), open(os.path.join(ROLES, f'{role}.md')).read(),
              team_lines(name, cfg, team),
              LANGUAGE,
-             CONTROL[cfg['control']],
+             CONTROL,
              DB[cfg.get('db', 'ask')]]
     if role == 'director':
-        parts += [IDLE[cfg.get('idle', 'wait')], FABLE[cfg.get('fable', 'ask')], SPEAK[cfg['speak']]]
+        parts += [IDLE[cfg.get('idle', 'wait')], models_rule(cfg), SPEAK[cfg['speak']]]
     path = os.path.join(state_dir(team), 'prompts', f'{name}.md')
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w') as f:
@@ -355,6 +351,10 @@ def settings_file(team, name, cfg):
     # Claude Code's sandbox blocks unix sockets, so every tmux call from a sandboxed window failed and the team
     # looked empty ("No window" on done/restart). Arrays add up with the user's own settings.
     s['sandbox'] = {'network': {'allowUnixSockets': tmux_sockets()}}
+    # A specialist given only some plugins: the others are off in this window (the account's settings stay as they are).
+    chosen = window_plugins(team, name) if name != 'director' else None
+    if chosen is not None:
+        s['enabledPlugins'] = {k: k in chosen for k in plugin_catalog()}
     path = os.path.join(state_dir(team), 'settings', f'{name}.json')
     os.makedirs(os.path.dirname(path), exist_ok=True)
     write_json(path, s)
@@ -451,6 +451,72 @@ def tab_states(team):
             tmux('set-option', '-w', '-t', f'={team}:={name}', '@state', tab_state(claude_pid(pane)))
 
 
+def refuse_model(cfg, model):
+    """Exit when the highest model the owner allowed at start is below this one."""
+    if model == 'fable' and cfg.get('max_model', 'fable') != 'fable':
+        sys.exit('Fable is above the highest model the owner allows (Opus).')
+
+
+def models_rule(cfg):
+    if cfg.get('max_model', 'fable') != 'fable':
+        return 'The highest model the owner allows is Opus: no Fable.'
+    return FABLE[cfg.get('fable', 'ask')]
+
+
+def plugin_catalog():
+    """{plugin: [its skills]} for the plugins that are on in the account's settings. A window can have fewer of them."""
+    on = read_json(os.path.join(CLAUDE_DIR, 'settings.json'), {}).get('enabledPlugins', {})
+    installed = read_json(os.path.join(CLAUDE_DIR, 'plugins', 'installed_plugins.json'), {}).get('plugins', {})
+    out = {}
+    for key in sorted(k for k, v in on.items() if v is True):
+        skills = []
+        for rec in installed.get(key, [])[:1]:
+            folder = os.path.join(rec.get('installPath', ''), 'skills')
+            if os.path.isdir(folder):
+                skills = sorted(d for d in os.listdir(folder) if os.path.isdir(os.path.join(folder, d)))
+        out[key] = skills
+    return out
+
+
+def window_plugins(team, name):
+    """The plugins a window was given (None: all the account has)."""
+    return read_json(os.path.join(state_dir(team), 'plugins.json'), {}).get(name)
+
+
+def set_window_plugins(team, name, keys):
+    path = os.path.join(state_dir(team), 'plugins.json')
+    plugins = read_json(path, {})
+    if keys is not None:
+        plugins[name] = keys
+    elif name in plugins:
+        del plugins[name]
+    else:
+        return
+    write_json(path, plugins)
+
+
+def resolve_plugins(names):
+    """['superpowers'] -> ['superpowers@market']; exits on a name the account does not have on."""
+    catalog = plugin_catalog()
+    keys = []
+    for n in names:
+        found = [k for k in catalog if k == n or k.split('@')[0] == n]
+        if not found:
+            sys.exit(f'No plugin "{n}" is on in this account. `tunedteam skills` lists them.')
+        keys += found
+    return keys
+
+
+def skills_cmd():
+    """`tunedteam skills`: what a specialist can be given. Plugins are on or off for a window; the account's own
+    skills (~/.claude/skills) and the project's are always there."""
+    for key, skills in plugin_catalog().items():
+        print(f"{key.split('@')[0]}: {', '.join(skills) if skills else '(skills not listed)'}")
+    own = os.path.join(CLAUDE_DIR, 'skills')
+    if os.path.isdir(own):
+        print(f"always on (your own skills): {', '.join(sorted(os.listdir(own)))}")
+
+
 def window_model(team, name, cfg):
     """The model a window starts on: the director on Opus, a specialist on the team's model unless
     `tunedteam model` gave it another one for its task."""
@@ -488,7 +554,7 @@ def launch(team, name, cfg, first=''):
     for repo in cfg.get('repos', []):
         cmd += ['--add-dir', repo]
     if first:
-        cmd.append(first)
+        cmd += ['--', first]  # --add-dir takes several values: without `--` it eats the message
     env = {'TUNED_TEAM': team, 'TUNED_NAME': name}
     if os.environ.get('CLAUDE_CONFIG_DIR'):
         env['CLAUDE_CONFIG_DIR'] = os.environ['CLAUDE_CONFIG_DIR']
@@ -503,13 +569,16 @@ def first_message(name, cfg, restarted=False):
         if restarted:
             return ('You were restarted with a fresh context. Read your handover file, run `tunedteam status`, '
                     'then continue where the handover says.')
-        return (f"start. Team: {cfg['specialists']} specialist(s). "
+        limit = cfg.get('max_specialists')
+        who = (f'no specialists yet, up to {limit}, opened as tasks come' if limit
+               else f"{cfg['specialists']} specialist(s)")
+        return (f'start. Team: {who}. '
                 'Tell the owner who is on the team, the control mode, and that you are ready for a task.')
     return ''
 
 
-def open_window(team, name, cfg):
-    env, cmd = launch(team, name, cfg, first_message(name, cfg))
+def open_window(team, name, cfg, first=''):
+    env, cmd = launch(team, name, cfg, first or first_message(name, cfg))
     tmux('new-window', '-d', '-t', f'={team}:', '-n', name, '-c', cfg['cwd'], *env, cmd)
 
 
@@ -821,19 +890,22 @@ def choose_repos(last):
     return picked
 
 
-def choose_lazygit(repos, last):
-    """Which repos get a lazygit tab: 'off', 'repo' (this one) or 'all' (the connected repos too). Lazygit opens
-    in a repo's main checkout, not in a worktree, so with worktrees the extra tabs help little: this repo by
-    default. Asked only with lazygit installed."""
-    if not shutil.which('lazygit'):
-        return 'off'
-    before = last.get('lazygit') or ('all' if last.get('lazygit_repos') else 'repo')  # lazygit_repos: before 0.2.39
-    options = [('repo', 'this repo')] + ([('all', 'this repo and the connected repos')] if repos else []) + [('off', 'off')]
-    return select('Lazygit tab', options, before if before in dict(options) else 'repo',
-                  hint="Git in a tab of its own. It shows a repo's main checkout, not the agents' worktrees.")
-
-
 CAFFEINATE = '/usr/bin/caffeinate'
+
+
+def ask_limit(last):
+    """The most specialists open at once: a typed number, Enter for the last answer."""
+    default = last.get('max_specialists', DEFAULT_LIMIT)
+    step_open('Most specialists open at once', 'The director opens them one by one, as tasks come.')
+    while True:
+        try:
+            text = input(f'Number [{default}]: ').strip()
+        except EOFError:
+            text = ''
+        if not text or (text.isdigit() and int(text) > 0):
+            n = int(text or default)
+            answered('Most specialists', n)
+            return n
 
 
 def choose_awake(last):
@@ -888,7 +960,6 @@ def start():
         print(notice)
     choose_folder()
     claude_update_setup()
-    lazygit_setup()
     team = unique_team(os.getcwd())
     if tmux('has-session', '-t', f'={team}').returncode == 0:
         print(f'Team "{team}" is already running; attaching.')
@@ -902,33 +973,23 @@ def start():
         sys.exit('Claude Code does not trust this folder yet on this account, and every window would ask. '
                  'Run `claude` here once, answer "Yes, I trust this folder", exit, then run tunedteam again.')
     repos = choose_repos(last)
-    specialists = select('Specialists', [(n, str(n)) for n in (1, 2, 3, 4, 6, 8, 12, 16)], 16,
-                         hint='The windows that do the work. The director is one more.')
-    model = select("Specialists' model", [('opus', 'Opus'), ('sonnet', 'Sonnet (uses less of your plan)')],
-                   last.get('model', 'opus'), hint='The director always runs on Opus.')
-    fable = select('Fable', [('ask', 'only when you ask the director for it'),
-                             ('auto', 'also on its own, when the director sees a task needs it')],
-                   last.get('fable', 'ask'),
-                   hint='The largest model, for one task at a time. It uses the most of your plan.')
-    lazygit_tabs = choose_lazygit(repos, last)
+    limit = ask_limit(last)
+    max_model = select('Highest model the director may pick', [('opus', 'Opus'), ('fable', 'Fable')],
+                       last.get('max_model', 'opus'),
+                       hint='The director picks a model for every task: Sonnet for simple ones. Fable uses the most of your plan.')
     awake = choose_awake(last)
     # The safe answer is always the default here, whatever was picked last time.
-    control = select('Push, release and deploy', [('owner', 'you decide'), ('team', 'the team decides')], 'owner',
-                     hint='Who says yes to anything that leaves this Mac.')
     db = select('Database and deploy writes through MCP',
                 [('ask', 'ask you each time'), ('full', 'full rights (staging databases only)')], 'ask',
                 hint='Reads are always free.')
     if db == 'full' and not confirm_full():
         db = 'ask'
-    speak = select('Read aloud', [('off', 'off'), ('questions', 'only questions for you'), ('all', 'everything')],
-                   last.get('speak', 'questions'), hint='What the director says out loud.')
-    idle = select('When there is nothing to do', [('wait', 'wait for your tasks'),
-                                                  ('test', 'test everything, fix what they find')],
-                  last.get('idle', 'wait'))
+    speak = select('Should the director say its questions aloud?', [('questions', 'yes'), ('off', 'no')],
+                   'off' if last.get('speak') == 'off' else 'questions')
     skin = choose_skin(team, last)
-    cfg = dict(account=account, subscription=subscription, specialists=specialists, model=model, fable=fable,
-               control=control, db=db, speak=speak, idle=idle, cwd=os.getcwd(), repos=repos, lazygit=lazygit_tabs,
-               awake=awake, skin=skin)
+    cfg = dict(account=account, subscription=subscription, specialists=0, max_specialists=limit, model='opus',
+               max_model=max_model, fable='auto' if max_model == 'fable' else 'ask',
+               control='owner', db=db, speak=speak, idle='wait', cwd=os.getcwd(), repos=repos, awake=awake, skin=skin)
     write_json(os.path.join(state_dir(team), 'config.json'), cfg)
     write_json(os.path.join(state_dir(team), 'reports.json'), {})
     write_json(os.path.join(state_dir(team), 'models.json'), {})  # a new team: every specialist on the team's model
@@ -939,18 +1000,9 @@ def start():
         sys.exit(f'tmux could not start: {r.stderr.strip()}')
     apply_skin(team, cfg)
     tab_bar()
-    print(f'\nOpening the director and {specialists} specialist(s)...')
+    print('\nOpening the director...')
     if awake:
         keep_awake(team)
-    for k in range(1, specialists + 1):
-        open_window(team, f'specialist-{k}', cfg)
-        time.sleep(0.3)  # 100 claudes starting in the same second choke the machine
-    lazygit = shutil.which('lazygit') if lazygit_tabs != 'off' else None
-    if lazygit:  # the repo in lazygit, a tab of its own; each connected repo too if the owner said so (lazygit·ams)
-        tmux('new-window', '-d', '-t', f'={team}:', '-n', 'lazygit', '-c', cfg['cwd'], f'exec {shlex.quote(lazygit)}')
-        for repo in [r for r in repos if os.path.isdir(r) and lazygit_tabs == 'all']:
-            tmux('new-window', '-d', '-t', f'={team}:', '-n', f'lazygit·{os.path.basename(repo)}', '-c', repo,
-                 f'exec {shlex.quote(lazygit)}')
     for name, command in own_tabs():
         # A plain shell with the command typed in, so the owner's aliases work and Ctrl-C leaves the shell.
         tmux('new-window', '-d', '-t', f'={team}:', '-n', name, '-c', cfg['cwd'], 'exec "$SHELL" -l')
@@ -999,12 +1051,33 @@ def attach(team):
 
 # ---------- agents' commands ----------
 
-def add():
+def add(args=()):
+    """`tunedteam add [--model M] [--plugins A,B] [TASK]`: one more specialist, with its task as its first message."""
+    args, model, plugins = list(args), None, None
+    while args[:1] and args[0].startswith('--'):
+        if args[0] == '--model' and len(args) > 1 and args[1] in MODELS:
+            model, args = args[1], args[2:]
+        elif args[0] == '--plugins' and len(args) > 1:
+            plugins, args = [p for p in args[1].split(',') if p], args[2:]
+        else:
+            sys.exit(f'Usage: tunedteam add [--model {"|".join(MODELS)}] [--plugins A,B] ["TASK"]')
     team = team_name()
     cfg = config(team)
-    name = f'specialist-{max(numbers(team, "specialist") or [0]) + 1}'
-    open_window(team, name, cfg)
-    print(f'Opened {name}.')
+    if model:
+        refuse_model(cfg, model)
+    keys = resolve_plugins(plugins) if plugins else None
+    open_ones = numbers(team, 'specialist')
+    limit = cfg.get('max_specialists')  # a team started before the limit has none
+    if limit and len(open_ones) >= limit:
+        sys.exit(f'{len(open_ones)} specialist(s) are open and the limit is {limit}: give the task to a free one, '
+                 'or let it wait.')
+    name = f'specialist-{max(open_ones or [0]) + 1}'
+    set_window_model(team, name, model)  # also drops what an earlier window of this name had
+    set_window_plugins(team, name, keys)
+    task = ' '.join(args).strip()
+    open_window(team, name, cfg, f'Task from the director: {task}' if task else '')
+    print(f'Opened {name}' + (f' on {window_model(team, name, cfg)}' if model else '')
+          + (f' with plugins: {", ".join(p.split("@")[0] for p in keys)}' if keys else '') + '.')
 
 
 def restart(name):
@@ -1054,6 +1127,7 @@ def model_cmd(args):
     if len(args) != 2 or args[1] not in MODELS:
         sys.exit(f"Usage: tunedteam model [specialist-N {'|'.join(MODELS)}]")
     name, new = (me() if args[0] == 'self' else args[0]), args[1]
+    refuse_model(cfg, new)
     if name == 'director':
         sys.exit('The director always runs on Opus.')
     if name not in names:
@@ -1134,6 +1208,7 @@ def done(args=()):
                      + '\nHanded on to another window? tunedteam done --force')
     report(['done'])
     set_window_model(team, name, None)  # a model given for this task (`tunedteam model`) ends with it
+    set_window_plugins(team, name, None)  # and so do its plugins
     restart('self')
 
 
@@ -1677,19 +1752,6 @@ def claude_update_setup():
     write_json(path, {'asked': True})
     if pick == 'yes':
         schedule_add('claude-update', '07:00', f'brew upgrade --cask {casks[0]}')
-
-
-def lazygit_setup():
-    """Once: offer lazygit (the repo's git tab) when it is missing and Homebrew is there."""
-    path = os.path.join(HOME, '.tunedteam', 'lazygit.json')
-    if shutil.which('lazygit') or not shutil.which('brew') or read_json(path, {}).get('asked'):
-        return
-    pick = select('Install lazygit', [('yes', 'yes'), ('no', 'no')], 'yes',
-                  hint='A git tab for the repo, installed through Homebrew.')
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    write_json(path, {'asked': True})
-    if pick == 'yes' and subprocess.call(['brew', 'install', 'lazygit']):
-        print('lazygit did not install; the team starts without its git tab.')
 
 
 def teams():
@@ -2435,8 +2497,10 @@ def main():
         worktrees(a[1:])
     elif cmd == 'done':
         done(a[1:])
+    elif cmd == 'skills':
+        skills_cmd()
     elif cmd == 'add':
-        add()
+        add(a[1:])
     elif cmd == 'restart' and len(a) > 1:
         restart(a[1])
     elif cmd == 'model':

@@ -35,11 +35,10 @@ macOS
 ├── launchd: commands from `tunedteam schedule`
 └── tmux server (socket "tuned")  <────────┘
     ├── session "myapp"
-    │   ├── window director       claude on Opus, talks to you
+    │   ├── window director       claude on Opus, talks to you; opens the specialists
     │   ├── window specialist-1   claude
     │   ├── ...
     │   ├── window specialist-N   claude
-    │   ├── window lazygit        if installed
     │   ├── your tabs             from ~/.tunedteam/tabs
     │   └── window shell          a plain shell
     └── session "other-project"   another team on the same server
@@ -49,11 +48,12 @@ The parent of each `claude` process is the tmux server, not the terminal app.
 
 ## Starting a team
 
-1. `tunedteam` asks for the team's settings: specialists, their model, when Fable is used, the lazygit tab, keeping the
-   Mac awake, who controls releases, database rights, reading aloud, and what to do when idle.
+1. `tunedteam` asks for the team's settings: the most specialists, which models the director may pick, keeping the
+   Mac awake, who controls releases, database rights and reading questions aloud.
 2. It writes them to `~/.tunedteam/teams/<team>/config.json`.
 3. It builds a prompt from the role files and a Claude Code settings file for each agent.
-4. It calls `tmux new-session` for the director and `tmux new-window` for every other window.
+4. It calls `tmux new-session` for the director and `tmux new-window` for your tabs. The director opens specialists
+   later, one per task (`tunedteam add`).
 5. It paints the team's skin (tmux options of that session) and attaches your terminal.
 
 One agent starts roughly like this, with paths shortened:
