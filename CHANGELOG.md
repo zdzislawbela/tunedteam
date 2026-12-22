@@ -2,7 +2,7 @@
 
 What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 
-## Unreleased
+## 0.2.50 (2026-12-22)
 
 - `exit` in the shell tab closes it also right after a failed or cancelled command. Before, the tab stayed as a
   dead pane ("Pane is dead (status 130)"), and with it the team's tmux session and the Mac kept awake.
