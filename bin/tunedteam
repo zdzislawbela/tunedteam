@@ -25,8 +25,11 @@ tasks to the specialists, who do the work. The other commands are for the agents
   tunedteam check [--timeout S] [--force] CMD..  run the full check once one of the 2 machine slots is free;
                                        skipped when CMD already passed on the same clean tree (--force runs it)
   tunedteam done [--force]             task merged, worktree and branch gone: restart this window fresh (--force: work handed on)
-  tunedteam add [--model M] [--plugins A,B] ["TASK"]  open a specialist, the task as its first message (up to the owner's limit)
-  tunedteam skills                     the plugins and skills a specialist can be given
+  tunedteam add [--model M] [--plugins A,B] [--mcp C,D] ["TASK"]  open a specialist, the task as its first message
+                                       (up to the owner's limit), with only those plugins, skills and MCP servers
+  tunedteam skills                     the plugins, skills and MCP servers a window can be given
+  tunedteam kit [NAME [--plugins A,B] [--mcp C,D] [--only]]  add to (--only: replace) a window's kit and restart it
+                                       on the same conversation (no args: every window's kit)
   tunedteam restart NAME               restart a window with a fresh context
   tunedteam model [NAME MODEL]         restart a specialist on fable, opus or sonnet until its `tunedteam done` (no args: list)
   tunedteam model team opus|sonnet     the team's model: free specialists restart on it, busy ones at their `tunedteam done`
@@ -90,6 +93,49 @@ DB = {
             "down the SQL that restores it), run it, then check the result and run the tests. Whatever you work on "
             "is staging; touch production only on the owner's explicit yes.",
 }
+# What the owner may let agents run alone, kind by kind; the rest stays on the ask (director) and deny (specialists)
+# lists. psql and the other clients count as data writes: one of them can also delete, the lists are a layer only.
+DB_KINDS = [('writes', 'data writes'), ('migrations', 'migrations'), ('deletes', 'deletes'), ('deploys', 'deploys')]
+DB_RULES = {
+    'writes': ['mcp__*__execute_*', 'mcp__*__run_sql*', 'mcp__*__insert_*', 'Bash(psql *)', 'Bash(mysql *)',
+               'Bash(mongosh *)'],
+    'migrations': ['mcp__*__apply_*', 'Bash(supabase db *)'] + [c for c in DB_WRITE_COMMANDS if 'migrat' in c or 'push' in c],
+    'deletes': ['mcp__*__delete_*', 'mcp__*__drop_*', 'mcp__*__reset_branch'],
+    'deploys': ['mcp__*__deploy_*', 'mcp__*__merge_branch', 'mcp__*__rebase_branch',
+                'mcp__*__create_edge_function_secret'],
+}
+DB_DEFAULT_FREE = ['writes', 'migrations']  # ticked first when the owner lets agents run some alone
+
+
+def db_free(cfg):
+    """The kinds of database and deploy changes agents run without asking (a team from before kinds: all or none)."""
+    if 'db_free' in cfg:
+        return [k for k, _ in DB_KINDS if k in cfg['db_free']]
+    return [k for k, _ in DB_KINDS] if cfg.get('db') == 'full' else []
+
+
+def db_locked(cfg):
+    """The ask/deny rules of the kinds agents may not run alone."""
+    free = db_free(cfg)
+    return [r for k, _ in DB_KINDS if k not in free for r in DB_RULES[k]]
+
+
+def db_rule(cfg):
+    """The prompt's line on database and deploy tools."""
+    free = db_free(cfg)
+    if not free:
+        return DB['ask']
+    if len(free) == len(DB_KINDS):
+        return DB['full']
+    name = dict(DB_KINDS)
+    yours = ', '.join(name[k] for k in free)
+    asked = ', '.join(name[k] for k, _ in DB_KINDS if k not in free)
+    return (f"Database and deploy tools: read freely. Run {yours} yourself: save each schema change as a migration "
+            "file in the repo, before SQL that changes data take a backup (or write down the SQL that restores it), "
+            "then check the result and run the tests; deploys follow the control mode above. Whatever you work on is "
+            f"staging; touch production only on the owner's explicit yes. For {asked}: save the change as a file in "
+            "the repo, show the owner the exact SQL or command, and run it after their yes; Claude Code asks the "
+            "owner for each such tool call.")
 # What the team does when the owner has given it nothing to do: wait, or test and fix. Finders and fixers shift
 # with the open findings: the more there are to fix, the fewer specialists look for new ones.
 IDLE = {
@@ -300,7 +346,7 @@ def prompt_file(team, name, cfg):
              team_lines(name, cfg, team),
              LANGUAGE,
              CONTROL,
-             DB[cfg.get('db', 'ask')]]
+             db_rule(cfg)]
     if role == 'director':
         parts += [IDLE[cfg.get('idle', 'wait')], models_rule(cfg), SPEAK[cfg['speak']]]
     path = os.path.join(state_dir(team), 'prompts', f'{name}.md')
@@ -317,16 +363,17 @@ def settings_file(team, name, cfg):
     if name == 'director':
         # The team counts change while the director sits idle: redraw every 15 s (as long as they are cached).
         s['statusLine']['refreshInterval'] = 15
-    if cfg.get('db', 'ask') == 'ask':
+    locked = db_locked(cfg)
+    if locked:
         # A specialist's prompt waits in a window nobody watches: deny there, so its SQL goes to the director.
-        s['permissions'] = {'ask' if name == 'director' else 'deny': DB_WRITE_TOOLS + DB_WRITE_COMMANDS}
+        s['permissions'] = {'ask' if name == 'director' else 'deny': locked}
     # Auto mode's classifier refuses what it can't place, and after 3 refusals in a row the window stops for the
     # owner. Tell it what this setup is, plus what the owner allowed through `tunedteam allow`.
     allowed = read_json(os.path.join(state_dir(team), 'allow.json'), {})
     if name == 'director' and 'ask' in s.get('permissions', {}) and any(
             p.startswith('mcp__') and '__execute_' in p for p in allowed.get('permissions', [])):
         # Ask beats allow in Claude Code, so an owner's `tunedteam allow` of an execute tool must leave the ask list.
-        s['permissions']['ask'] = [t for t in DB_WRITE_TOOLS + DB_WRITE_COMMANDS if t != 'mcp__*__execute_*']
+        s['permissions']['ask'] = [t for t in locked if t != 'mcp__*__execute_*']
     repos = [cfg['cwd']] + cfg.get('repos', [])
     s['autoMode'] = {'environment': [
         '$defaults',
@@ -352,10 +399,7 @@ def settings_file(team, name, cfg):
     # Claude Code's sandbox blocks unix sockets, so every tmux call from a sandboxed window failed and the team
     # looked empty ("No window" on done/restart). Arrays add up with the user's own settings.
     s['sandbox'] = {'network': {'allowUnixSockets': tmux_sockets()}}
-    # A specialist given only some plugins: the others are off in this window (the account's settings stay as they are).
-    chosen = window_plugins(team, name) if name != 'director' else None
-    if chosen is not None:
-        s['enabledPlugins'] = {k: k in chosen for k in plugin_catalog()}
+    s.update(kit_settings(team, name, cfg))
     path = os.path.join(state_dir(team), 'settings', f'{name}.json')
     os.makedirs(os.path.dirname(path), exist_ok=True)
     write_json(path, s)
@@ -468,58 +512,219 @@ def models_rule(cfg):
     return FABLE[cfg.get('fable', 'ask')]
 
 
-def plugin_catalog():
-    """{plugin: [its skills]} for the plugins that are on in the account's settings. A window can have fewer of them."""
+# Plugins only the director gets: deploys are the director's (it merges and releases), and vercel brings its MCP
+# server with 200+ tools into every window that has it on.
+DIRECTOR_ONLY = ('vercel',)
+
+
+def plugin_folders():
+    """{plugin: its folder} for the plugins a window can have on: those on in the account's settings, plus the ones the
+    claude.ai account syncs in (`name@synced`, on everywhere unless a window turns them off)."""
     on = read_json(os.path.join(CLAUDE_DIR, 'settings.json'), {}).get('enabledPlugins', {})
     installed = read_json(os.path.join(CLAUDE_DIR, 'plugins', 'installed_plugins.json'), {}).get('plugins', {})
     out = {}
     for key in sorted(k for k, v in on.items() if v is True):
-        skills = []
-        for rec in installed.get(key, [])[:1]:
-            folder = os.path.join(rec.get('installPath', ''), 'skills')
-            if os.path.isdir(folder):
-                skills = sorted(d for d in os.listdir(folder) if os.path.isdir(os.path.join(folder, d)))
-        out[key] = skills
+        out[key] = (installed.get(key) or [{}])[0].get('installPath', '')
+    for folder in sorted(glob.glob(os.path.join(CLAUDE_DIR, 'plugins', 'synced', '*', '*', ''))):
+        name = read_json(os.path.join(folder, '.claude-plugin', 'plugin.json'), {}).get('name')
+        if name and on.get(f'{name}@synced') is not False:
+            out[f'{name}@synced'] = folder.rstrip('/')  # the newest generation (`~g2`) sorts last
+    return dict(sorted(out.items()))
+
+
+def plugin_catalog():
+    """{plugin: [its skills]}."""
+    return {k: skill_folders(os.path.join(f, 'skills')) for k, f in plugin_folders().items()}
+
+
+def skill_folders(folder):
+    return sorted(d for d in os.listdir(folder) if os.path.isdir(os.path.join(folder, d))) if os.path.isdir(folder) else []
+
+
+def plugin_name(key):
+    return key.split('@')[0]
+
+
+def loose_skills():
+    """{skill: 'claude.ai' | 'own'}: skills outside plugins, synced from the claude.ai account or the owner's own
+    (~/.claude/skills). A window gets only those it was given (skillOverrides). The project's skills stay."""
+    root = os.path.join(CLAUDE_DIR, 'skills')
+    out = {}
+    for f in glob.glob(os.path.join(root, 'synced', '*', '*', 'SKILL.md')):
+        out[os.path.basename(os.path.dirname(f))] = 'claude.ai'
+    for f in glob.glob(os.path.join(root, '*', 'SKILL.md')):
+        out.setdefault(os.path.basename(os.path.dirname(f)), 'own')
+    return dict(sorted(out.items()))
+
+
+def project_skills(cfg):
+    return {os.path.basename(os.path.dirname(f)) for d in [cfg.get('cwd') or os.getcwd()] + cfg.get('repos', [])
+            for f in glob.glob(os.path.join(d, '.claude', 'skills', '*', 'SKILL.md'))}
+
+
+def mcp_catalog(cfg):
+    """{server: where it comes from}: the MCP servers a window can reach outside plugins (a plugin's own servers come
+    and go with the plugin). A window gets only those it was given (deniedMcpServers)."""
+    state = read_json(os.path.join(os.environ.get('CLAUDE_CONFIG_DIR') or HOME, '.claude.json'), {})
+    cloud = state.get('claudeAiMcpEverConnected', []) + [  # a connector never signed in to is only in the auth cache
+        n for n in read_json(os.path.join(CLAUDE_DIR, 'mcp-needs-auth-cache.json'), {}) if n.startswith('claude.ai ')]
+    out = {n: 'claude.ai' for n in cloud}
+    out.update({n: 'user' for n in state.get('mcpServers', {})})
+    for folder in [cfg.get('cwd') or os.getcwd()] + cfg.get('repos', []):
+        out.update({n: 'project' for n in state.get('projects', {}).get(folder, {}).get('mcpServers', {})})
+        out.update({n: 'project' for n in read_json(os.path.join(folder, '.mcp.json'), {}).get('mcpServers', {})})
+    return dict(sorted(out.items()))
+
+
+KIT_KEYS = ('plugins', 'plugin_skills', 'skills', 'mcp')
+
+
+def empty_kit():
+    return {'plugins': [], 'plugin_skills': {}, 'skills': [], 'mcp': []}
+
+
+def window_kit(team, name, cfg=None):
+    """What a window was given: whole plugins, single skills of plugins ({plugin: [skills]}), skills of the account and
+    MCP servers. A specialist given nothing gets none of them; the director, unless it changed its own kit, gets
+    the director-only plugins and the project's own MCP servers."""
+    kit = read_json(os.path.join(state_dir(team), 'plugins.json'), {}).get(name)
+    if isinstance(kit, list):  # a team of 0.2.49 kept only the plugins
+        kit = {'plugins': kit}
+    if kit is None and name == 'director':
+        cfg = cfg if cfg is not None else config(team)
+        kit = {'plugins': [k for k in plugin_folders() if plugin_name(k) in DIRECTOR_ONLY],
+               'mcp': [k for k, src in mcp_catalog(cfg).items() if src != 'claude.ai']}
+    out = empty_kit()
+    out.update({k: v for k, v in (kit or {}).items() if k in KIT_KEYS})
     return out
 
 
-def window_plugins(team, name):
-    """The plugins a window was given (None: all the account has)."""
-    return read_json(os.path.join(state_dir(team), 'plugins.json'), {}).get(name)
-
-
-def set_window_plugins(team, name, keys):
+def set_window_kit(team, name, kit):
+    """Keep a window's kit; None forgets it (a specialist then gets nothing extra, the director its default)."""
     path = os.path.join(state_dir(team), 'plugins.json')
-    plugins = read_json(path, {})
-    if keys is not None:
-        plugins[name] = keys
-    elif name in plugins:
-        del plugins[name]
+    kits = read_json(path, {})
+    if kit is not None and (name == 'director' or any(kit.values())):
+        kits[name] = kit
+    elif name in kits:
+        del kits[name]
     else:
         return
-    write_json(path, plugins)
+    write_json(path, kits)
 
 
-def resolve_plugins(names):
-    """['superpowers'] -> ['superpowers@market']; exits on a name the account does not have on."""
-    catalog = plugin_catalog()
-    keys = []
+def resolve_kit(names, cfg, mcp_names=(), name='specialist', base=None):
+    """`--plugins superpowers,docx,vercel:deploy --mcp supabase` -> a kit, added to `base`. A name is a whole plugin,
+    a single skill of a plugin (`plugin:skill` or the bare skill) or a skill of the account; `all` is every one a
+    specialist may have. Exits on a name the account does not have, and on a director-only plugin for a specialist."""
+    plugins, skills, mcp = plugin_catalog(), loose_skills(), mcp_catalog(cfg)
+    allowed = {k: v for k, v in plugins.items() if name == 'director' or plugin_name(k) not in DIRECTOR_ONLY}
+    kit = base or empty_kit()
+    kit = {k: (dict(v) if isinstance(v, dict) else list(v)) for k, v in kit.items()}
     for n in names:
-        found = [k for k in catalog if k == n or k.split('@')[0] == n]
+        if n == 'all':
+            kit['plugins'] += list(allowed)
+            kit['skills'] += list(skills)
+            continue
+        whole = [k for k in plugins if n in (k, plugin_name(k))]
+        prefix, _, skill = n.rpartition(':')
+        part = [k for k, sk in plugins.items() if skill in sk and prefix in ('', plugin_name(k))]
+        hit = whole or part
+        if hit and hit[0] not in allowed:
+            sys.exit(f'{plugin_name(hit[0])} is the director\'s only: a specialist does not get it.')
+        if whole:
+            kit['plugins'].append(whole[0])
+        elif part:
+            kit['plugin_skills'].setdefault(part[0], [])
+            kit['plugin_skills'][part[0]] = list(dict.fromkeys(kit['plugin_skills'][part[0]] + [skill]))
+        elif n in skills:
+            kit['skills'].append(n)
+        else:
+            sys.exit(f'No plugin or skill "{n}" in this account. `tunedteam skills` lists them.')
+    for n in mcp_names:
+        if n == 'all':
+            kit['mcp'] += list(mcp)
+            continue
+        found = ([k for k in mcp if k.lower() == n.lower()]  # `supabase` is the project's; `claude.ai Supabase` the connector
+                 or [k for k in mcp if k.lower().removeprefix('claude.ai ') == n.lower()])
         if not found:
-            sys.exit(f'No plugin "{n}" is on in this account. `tunedteam skills` lists them.')
-        keys += found
-    return keys
+            sys.exit(f'No MCP server "{n}" for this project. `tunedteam skills` lists them.')
+        kit['mcp'] += found
+    kit = {k: (v if isinstance(v, dict) else list(dict.fromkeys(v))) for k, v in kit.items()}
+    kit['plugin_skills'] = {k: v for k, v in kit['plugin_skills'].items() if k not in kit['plugins']}
+    return kit
+
+
+def kit_settings(team, name, cfg):
+    """A window's switches: only the plugins, skills and MCP servers it was given are on in it (the account's settings
+    stay as they are). A plugin given only some skills is off here and comes as a copy of its own (kit_plugin_dirs)."""
+    kit = window_kit(team, name, cfg)
+    ours = project_skills(cfg)
+    overrides = {}
+    for k, src in loose_skills().items():
+        if k in kit['skills']:
+            continue
+        # Claude Code lists the claude.ai ones as anthropic-skills:<name>. The bare name also hides a skill the owner
+        # uploaded under another prefix, unless the project has a skill of that name (tunedbrand: deep-research).
+        if src == 'claude.ai':
+            overrides[f'anthropic-skills:{k}'] = 'off'
+        if src == 'own' or k not in ours:
+            overrides[k] = 'off'
+    s = {'enabledPlugins': {k: k in kit['plugins'] for k in plugin_folders()}, 'skillOverrides': overrides}
+    deny = [{'serverName': k} for k in mcp_catalog(cfg) if k not in kit['mcp']]
+    if deny:
+        s['deniedMcpServers'] = deny
+    return s
+
+
+def kit_plugin_dirs(team, name, cfg):
+    """The --plugin-dir folders of a window given single skills of a plugin: the plugin's files as links, with only
+    those skills in its skills folder (Claude Code turns a plugin on or off whole; skillOverrides misses its skills)."""
+    kit = window_kit(team, name, cfg)
+    folders = plugin_folders()
+    out = []
+    for key, chosen in kit['plugin_skills'].items():
+        src = folders.get(key)
+        if not src or not os.path.isdir(src):
+            continue
+        dst = os.path.join(state_dir(team), 'plugin-dirs', name, plugin_name(key))
+        shutil.rmtree(dst, ignore_errors=True)
+        os.makedirs(os.path.join(dst, 'skills'))
+        for f in os.listdir(src):
+            if f != 'skills':
+                os.symlink(os.path.join(src, f), os.path.join(dst, f))
+        for sk in chosen:
+            if os.path.isdir(os.path.join(src, 'skills', sk)):
+                os.symlink(os.path.join(src, 'skills', sk), os.path.join(dst, 'skills', sk))
+        out.append(dst)
+    return out
+
+
+def kit_text(kit):
+    parts = [', '.join([plugin_name(p) for p in kit['plugins']]
+                       + [f'{plugin_name(p)}:{s}' for p, sk in kit.get('plugin_skills', {}).items() for s in sk]),
+             ', '.join(kit['skills']), ', '.join(m.removeprefix('claude.ai ') for m in kit['mcp'])]
+    return '; '.join(f'{label}: {v}' for label, v in zip(('plugins', 'skills', 'MCP'), parts) if v) or 'nothing extra'
 
 
 def skills_cmd():
-    """`tunedteam skills`: what a specialist can be given. Plugins are on or off for a window; the account's own
-    skills (~/.claude/skills) and the project's are always there."""
+    """`tunedteam skills`: what a window can be given with `--plugins A,B --mcp C` (a whole plugin, or `plugin:skill`
+    for one of its skills). The project's own skills and Claude Code's built-in ones are always there."""
     for key, skills in plugin_catalog().items():
-        print(f"{key.split('@')[0]}: {', '.join(skills) if skills else '(skills not listed)'}")
-    own = os.path.join(CLAUDE_DIR, 'skills')
-    if os.path.isdir(own):
-        print(f"always on (your own skills): {', '.join(sorted(os.listdir(own)))}")
+        mark = ' (director only)' if plugin_name(key) in DIRECTOR_ONLY else ''
+        print(f"{plugin_name(key)}{mark}: {', '.join(skills) if skills else '(skills not listed)'}")
+    by = {}
+    for n, src in loose_skills().items():
+        by.setdefault(src, []).append(n)
+    for src, label in (('claude.ai', 'skills from claude.ai'), ('own', 'your own skills')):
+        if by.get(src):
+            print(f"{label}: {', '.join(by[src])}")
+    mcp = mcp_catalog(config(team_name()) if os.environ.get('TUNED_TEAM') else {})
+    local = [k for k, src in mcp.items() if src != 'claude.ai']
+    if local:
+        print('MCP (--mcp): ' + ', '.join(local))
+    cloud = [k.removeprefix('claude.ai ') for k, src in mcp.items() if src == 'claude.ai']
+    if cloud:
+        print(f'claude.ai connectors (--mcp, "claude.ai X" where a name is also above): ' + ', '.join(cloud))
 
 
 def window_model(team, name, cfg):
@@ -543,8 +748,8 @@ def set_window_model(team, name, model):
     write_json(path, models)
 
 
-def launch(team, name, cfg, first=''):
-    """tmux args (env + command) that start one agent's claude."""
+def launch(team, name, cfg, first='', resume=None):
+    """tmux args (env + command) that start one agent's claude; `resume`: the session to go on with."""
     model = window_model(team, name, cfg)
     # The account comes from CLAUDE_CONFIG_DIR. Without it, clear it explicitly: the tmux server keeps the
     # environment of the shell that first started it, which may belong to the other account.
@@ -553,9 +758,16 @@ def launch(team, name, cfg, first=''):
     # agents' commands cannot pick the key up from the environment.
     if cfg.get('subscription', True):
         prefix = (prefix or ['env']) + ['-u', 'ANTHROPIC_API_KEY']
+    # A window given no claude.ai connector gets none of them, also one connected after the team started.
+    if not any(m.startswith('claude.ai ') for m in window_kit(team, name, cfg)['mcp']):
+        prefix = (prefix or ['env']) + ['ENABLE_CLAUDEAI_MCP_SERVERS=false']
     cmd = prefix + ['claude', '-n', address(team, name), '--model', model, '--permission-mode', 'auto',
            '--settings', settings_file(team, name, cfg),
            '--append-system-prompt-file', prompt_file(team, name, cfg)]
+    for folder in kit_plugin_dirs(team, name, cfg):
+        cmd += ['--plugin-dir', folder]
+    if resume:
+        cmd += ['--resume', resume]
     for repo in cfg.get('repos', []):
         cmd += ['--add-dir', repo]
     if first:
@@ -590,40 +802,68 @@ def open_window(team, name, cfg, first=''):
 # ---------- the owner's command: ask, then start ----------
 
 ACCENT = '\033[94m'
-KEYS = '\033[2mEnter to select · ↑/↓ to navigate · 1-9 to jump · Esc to cancel\033[0m'
-KEYS_TICK = '\033[2mSpace to tick · Enter to confirm · ↑/↓ to navigate · Esc to cancel\033[0m'
+KEYS = '\033[2mEnter to select · ←/→ to choose · Esc to go back\033[0m'
+KEYS_TICK = '\033[2mSpace to tick · Enter to confirm · ←/→ to move · Esc to go back\033[0m'
 
 
-def list_view(options, i, top, mark, numbered=False):
-    """The rows of a pick list that fit the terminal, scrolled so row i shows; labels cut to the width
-    (a wrapped line would break the redraw). Like Claude Code's own lists: a ❯ on the row, the options numbered.
-    Returns (lines, top)."""
-    size = shutil.get_terminal_size()
-    rows = min(len(options), max(3, size.lines - 9))
-    top = min(max(top, i - rows + 1), i)
-    lines = []
-    for k in range(top, top + rows):
-        label = (f'{k + 1}. ' if numbered else '') + mark(k) + options[k][1]
-        if len(label) > size.columns - 8:
-            label = label[:size.columns - 9] + '…'
-        more = '↑' if k == top and top > 0 else '↓' if k == top + rows - 1 and top + rows < len(options) else ' '
-        lines.append(f'{more} {ACCENT}❯ {label}\033[0m' if k == i else f'{more}   {label}')
-    return lines, top
+def row_view(options, i, width, mark=lambda k: '', active=True):
+    """The options side by side on one line, the chosen one marked ❯ as in Claude Code's lists. Scrolled so it
+    shows, with ‹ › where options are off the line; a label longer than the line is cut with … (a wrapped line
+    would break the redraw). In a row that is not the active one, the chosen option is bold, without the ❯."""
+    cells = [mark(k) + label for k, (_, label) in enumerate(options)]
+    size = lambda k: len(ANSI.sub('', cells[k])) + 2  # the ❯ and its space
+    room = max(8, width - 4)  # the ‹ › markers
+    if size(i) > room:
+        cells[i] = ANSI.sub('', cells[i])[:room - 3] + '…'
+    lo = hi = i
+    used = size(i)
+    grew = True
+    while grew:
+        grew = False
+        for k in (hi + 1, lo - 1):  # the next option on the right first, then on the left
+            if 0 <= k < len(cells) and not lo <= k <= hi and used + 3 + size(k) <= room:
+                used += 3 + size(k)
+                lo, hi, grew = min(lo, k), max(hi, k), True
+    chosen = (lambda c: f'{ACCENT}❯ {c}\033[0m') if active else (lambda c: f'  \033[1m{c}\033[0m')
+    shown = '   '.join(chosen(cells[k]) if k == i else f'  {cells[k]}' for k in range(lo, hi + 1))
+    return ('‹ ' if lo > 0 else '  ') + shown + (' ›' if hi < len(cells) - 1 else '')
+
+
+def question_lines(question, hint, row, keys):
+    """An open question: the step number, the question and its answers on one line (the answers below it when
+    the question leaves them too little room), the dim hint (one line per \\n, each cut to the width), the keys.
+    row(width) gives the answers' line, or a list of lines: the rest stand under the first."""
+    cols = shutil.get_terminal_size().columns
+    head = f'\033[2m{STEP:>2}\033[0m  \033[1m{question}\033[0m'
+    beside = cols - len(question) - 7
+    rows = row(beside if beside >= 30 else cols - 4)
+    first, *more = [rows] if isinstance(rows, str) else rows
+    lines = [f'{head} {first}'] if beside >= 30 else [head, f'  {first}']
+    pad = ' ' * (len(question) + 7 if beside >= 30 else 2)  # the lines below stand under the first answer
+    lines += [pad + m for m in more]
+    cut = lambda t: t if len(t) <= cols - 5 else t[:cols - 6] + '…'
+    return lines + [f'    \033[2m{cut(h)}\033[0m' for h in hint.split('\n') if hint] + ['', '  ' + keys]
 
 
 def next_key(c, pending, read):
     """What a key means in a pick list. c: the first byte; pending(): more bytes waiting (an arrow key sends
-    three); read(n): reads them. A lone Esc cancels."""
+    three); read(n): reads them. A lone Esc goes back a question; Ctrl-C and q cancel."""
     if c == b'\x1b':
         if not pending():
-            return 'cancel'
+            return 'back'
         c += read(2)
     if c in (b'\r', b'\n'):
         return 'enter'
+    if c[:2] == b'\x1bO':  # the arrows of a terminal in application cursor mode (\x1bOA, not \x1b[A)
+        c = b'\x1b[' + c[2:]
     if c in (b'\x1b[A', b'k'):
         return 'up'
     if c in (b'\x1b[B', b'j'):
         return 'down'
+    if c in (b'\x1b[D', b'h'):
+        return 'left'
+    if c in (b'\x1b[C', b'l'):
+        return 'right'
     if c == b' ':
         return 'space'
     if c in (b'\x03', b'q'):
@@ -642,26 +882,178 @@ def read_key(fd):
     return next_key(c, lambda: bool(io_select.select([fd], [], [], 0.05)[0]), lambda n: os.read(fd, n))
 
 
-STEP = 0
+STEP = 0  # the open question's number
+LINES = []  # the lines the answered questions left on screen: redrawn by Esc's review, wiped to change one
+ASKED = 0  # questions the owner answered by hand
 
 
-def step_open(title, hint=''):
-    """The open step: a blank line, its number and title, a dim line saying what it decides. Returns the lines
-    printed, so the step can fold into one line once answered."""
-    global STEP
-    STEP += 1
-    lines = ['', f'\033[2m{STEP:>2}\033[0m  \033[1m{title}\033[0m'] + ([f'    \033[2m{hint}\033[0m'] if hint else [])
-    sys.stdout.write(''.join(l + '\n' for l in lines))
-    return len(lines)
+class Back(Exception):
+    """Esc in a question: go back to the question before."""
+
+
+def say(text=''):
+    """Print a line of the start's questions, kept so Esc's review can redraw it."""
+    print(text)
+    LINES.extend(text.split('\n'))
+
+
+def unsay(n):
+    """Wipe the last n kept lines."""
+    if n > 0:
+        fold(n)
+        del LINES[-n:]
+
+
+def review(lines, ranges):
+    """Esc's look back over the answered questions: lines are the answers on screen, ranges the (first, end) line
+    of each that can be changed. ↑/↓ pick one, Enter returns its index; Esc again returns None (back to the open
+    question); Ctrl-C and q cancel."""
+    import termios, tty
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    i = len(ranges) - 1
+    shown = len(lines)  # the cursor stands under the answers
+    hint = ['', '  \033[2m↑/↓ to pick an answer · Enter to change it · Esc to go back to the question\033[0m']
+    def draw(final=False):
+        nonlocal shown
+        out = [f'{ACCENT}❯\033[0m' + l[1:] if not final and n == ranges[i][0] else l for n, l in enumerate(lines)]
+        out += [] if final else hint
+        sys.stdout.write(f'\033[{shown}A' + ''.join(f'\r\033[2K{l}\n' for l in out) + '\033[J')
+        sys.stdout.flush()
+        shown = len(out)
+    pick = None
+    sys.stdout.write('\033[?25l')
+    try:
+        tty.setcbreak(fd)
+        draw()
+        while True:
+            key = read_key(fd)
+            if key in ('up', 'left'):
+                i = max(0, i - 1)
+            elif key in ('down', 'right'):
+                i = min(len(ranges) - 1, i + 1)
+            elif key == 'enter':
+                pick = i
+                break
+            elif key in ('back', 'eof'):
+                break
+            elif key == 'cancel':
+                raise KeyboardInterrupt
+            draw()
+    except KeyboardInterrupt:  # Ctrl-C (a signal) or q: the answers as they were, without the ❯ and the keys
+        draw(final=True)
+        raise
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        sys.stdout.write('\033[?25h')
+    draw(final=True)
+    return pick
+
+
+def ask_steps(steps):
+    """Ask the steps in order. Esc in a step after its first question asks the step again. Esc in its first
+    question opens a review of the answers: ↑/↓ and Enter change one, and the answers after it are kept (a step
+    marked .again, or one that asked nothing, runs again); a second Esc returns to the open question. With no
+    answer to change yet, Esc cancels. A step that returns True ends the questions."""
+    global STEP, ASKED
+    base = len(LINES)
+    marks = []  # each answered step's (lines, STEP, ASKED) before it and after it
+    kept = {}  # step -> (its lines, its questions' numbers, its answers): replayed after an earlier one changed
+    k, resume = 0, 0
+    while k < len(steps):
+        del marks[k:]
+        before = (len(LINES), STEP, ASKED)
+        if k < resume and k in kept and not getattr(steps[k], 'again', False):
+            lines, steps_n, asked_n = kept[k]
+            for line in lines:
+                say(line)
+            STEP, ASKED = STEP + steps_n, ASKED + asked_n
+            marks.append((before, (len(LINES), STEP, ASKED)))
+            k += 1
+            continue
+        try:
+            stop = steps[k]()
+        except Back:
+            if ASKED > before[2]:  # Esc in a later question of the same step (Connected repos): the step again
+                unsay(len(LINES) - before[0])
+                STEP = before[1]
+                continue
+            asked = [j for j in range(k) if marks[j][1][2] > marks[j][0][2]]
+            if not asked:
+                raise KeyboardInterrupt
+            j = review(LINES[base:], [(marks[j][0][0] - base, marks[j][1][0] - base) for j in asked])
+            if j is None:
+                continue  # the open question again
+            j = asked[j]
+            for n in range(j + 1, k):
+                (l0, s0, a0), (l1, s1, a1) = marks[n]
+                if a1 > a0:
+                    kept[n] = (LINES[l0:l1], s1 - s0, a1 - a0)
+            resume = max(resume, k)
+            unsay(len(LINES) - marks[j][0][0])
+            STEP, ASKED = marks[j][0][1], marks[j][0][2]
+            k = j
+            continue
+        marks.append((before, (len(LINES), STEP, ASKED)))
+        if stop:
+            return
+        k += 1
 
 
 def answered(title, answer):
     """An answered step, one line: ✓ title: answer."""
-    print(f' \033[32m✓\033[0m  {title}: \033[1m{answer}\033[0m')
+    say(f' \033[32m✓\033[0m  {title}: \033[1m{answer}\033[0m')
+
+
+def pick(question, hint, keys, row, on_key):
+    """Draw a question with its answers on one line and pass each key to on_key until Enter (or the end of
+    input). Wipes the question when done, for answered() to fold it into one line. Esc wipes it and raises Back;
+    Ctrl-C and q raise KeyboardInterrupt."""
+    global STEP, ASKED
+    import termios, tty
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    STEP += 1
+    sys.stdout.write('\n\033[?25l')  # a blank line above the step; the cursor hidden while choosing
+    shown, back = 0, False
+    def draw():
+        nonlocal shown
+        lines = question_lines(question, hint, row, keys() if callable(keys) else keys)
+        sys.stdout.write(f'\033[{shown}A' if shown else '')
+        sys.stdout.write(''.join(f'\r\033[2K{l}\n' for l in lines) + '\033[J')
+        sys.stdout.flush()
+        shown = len(lines)
+    try:
+        tty.setcbreak(fd)
+        draw()
+        while True:
+            key = read_key(fd)
+            if key in ('eof', 'enter'):
+                break  # end of input: keep what is chosen
+            if key == 'back':
+                back = True
+                break
+            if key == 'cancel':
+                raise KeyboardInterrupt
+            on_key(key)
+            draw()
+    except KeyboardInterrupt:  # Ctrl-C (a signal) or q: the open question goes, the answers above stay
+        sys.stdout.write(f'\033[{shown + 1}A\033[J')
+        STEP -= 1
+        raise
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        sys.stdout.write('\033[?25h')
+    sys.stdout.write(f'\033[{shown + 1}A\033[J')
+    if back:
+        STEP -= 1
+        raise Back
+    ASKED += 1
 
 
 def select(question, options, default=None, hint=''):
-    """Pick one option with the arrow keys and Enter. options: [(value, label)]; returns the value.
+    """Pick one option: the answers stand on the question's line, ←/→ (or ↑/↓, or a digit) move, Enter picks.
+    options: [(value, label)]; returns the value.
     Without a terminal (a pipe, a script) it reads one line: a number, a value, or Enter for the default."""
     values = [v for v, _ in options]
     i = values.index(default) if default in values else 0
@@ -670,47 +1062,76 @@ def select(question, options, default=None, hint=''):
         if a.isdigit() and 1 <= int(a) <= len(options):
             return values[int(a) - 1]
         return next((v for v in values if str(v) == a), values[i])
-    import termios, tty
-    fd = sys.stdin.fileno()
-    old = termios.tcgetattr(fd)
-    head = step_open(question, hint)
-    sys.stdout.write('\033[?25l')  # hide the cursor while choosing
-    top, shown = 0, 0
-    def draw():
-        nonlocal top, shown
-        lines, top = list_view(options, i, top, lambda k: '', numbered=True)
-        lines += ['', '  ' + KEYS]
-        sys.stdout.write(f'\033[{shown}A' if shown else '')
-        sys.stdout.write(''.join(f'\r\033[2K{l}\n' for l in lines))
-        sys.stdout.flush()
-        shown = len(lines)
-    try:
-        tty.setcbreak(fd)
-        draw()
-        while True:
-            key = read_key(fd)
-            if key in ('eof', 'enter'):
-                break  # end of input: keep the highlighted option
-            if key == 'up':
-                i = (i - 1) % len(options)
-            elif key == 'down':
-                i = (i + 1) % len(options)
-            elif key == 'cancel':
-                raise KeyboardInterrupt
-            elif key.startswith('digit:') and int(key[6:]) <= len(options):
-                i = int(key[6:]) - 1
-            draw()
-    finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, old)
-        sys.stdout.write('\033[?25h')
-    sys.stdout.write(f'\033[{shown + head}A\033[J')
+    def on_key(key):
+        nonlocal i
+        if key in ('left', 'up'):
+            i = (i - 1) % len(options)
+        elif key in ('right', 'down'):
+            i = (i + 1) % len(options)
+        elif key.startswith('digit:') and int(key[6:]) <= len(options):
+            i = int(key[6:]) - 1
+    pick(question, hint, KEYS, lambda w: row_view(options, i, w), on_key)
     answered(question, options[i][1])
     return values[i]
 
 
-def select_many(question, options, chosen=(), hint='Space ticks, Enter confirms'):
-    """Tick any number of options: arrows move, Space ticks, Enter confirms. Returns the ticked values.
-    Without a terminal it reads one line: numbers separated by spaces or commas, Enter keeps `chosen`."""
+def select_db(default_free):
+    """Database and deploy changes: ask me first, or let agents run some kinds alone. On the second answer ↓ goes to
+    a row of ticks (data writes, migrations, deletes, deploys): ←/→ move, Space ticks, ↑ goes back up.
+    Returns the kinds agents run alone, [] for ask. Without a terminal it reads one line: 1 or ask, 2 or all, or
+    kinds separated by spaces or commas."""
+    kinds = [k for k, _ in DB_KINDS]
+    ticked = {k for k in default_free if k in kinds} or set(DB_DEFAULT_FREE)
+    question = 'Changes to the database and deploys'
+    if not sys.stdin.isatty():
+        a = sys.stdin.readline().strip().lower()
+        if a in ('2', 'all', 'full'):
+            return kinds
+        return [k for k in kinds if k in re.split(r'[\s,]+', a)]
+    answers = [('ask', 'ask me first'), ('some', 'agents run some alone (staging only)')]
+    i, row, k = 0, 0, 0
+    def view(width):
+        top = row_view(answers, i, width, active=row == 0)
+        if i == 0:
+            return top
+        mark = lambda n: '[x] ' if kinds[n] in ticked else '[ ] '
+        return [top, row_view(DB_KINDS, k, width, mark, active=row == 1)]
+    def keys():
+        if row == 1:
+            return '\033[2mSpace to tick · ←/→ to move · ↑ back up · Enter to confirm · Esc to go back\033[0m'
+        if i == 1:
+            return '\033[2m↓ to pick which · ←/→ to choose · Enter to confirm · Esc to go back\033[0m'
+        return KEYS
+    def on_key(key):
+        nonlocal i, row, k, ticked
+        if row == 0:
+            if key in ('left', 'right'):
+                i = 1 - i
+            elif key.startswith('digit:') and int(key[6:]) <= 2:
+                i = int(key[6:]) - 1
+            elif key in ('down', 'space') and i == 1:
+                row = 1
+        else:
+            if key == 'left':
+                k = (k - 1) % len(kinds)
+            elif key == 'right':
+                k = (k + 1) % len(kinds)
+            elif key == 'space':
+                ticked ^= {kinds[k]}
+            elif key == 'up':
+                row = 0
+    pick(question, 'Writes, migrations, deletes and deploys the agents run (SQL, Supabase, Prisma, MCP tools).\n'
+                   'Ask: each one waits for your yes, with the exact SQL or command shown. Reads are always free.',
+         keys, view, on_key)
+    free = [n for n in kinds if n in ticked] if i == 1 else []
+    answered(question, ('agents run alone: ' + ', '.join(dict(DB_KINDS)[n] for n in free)) if free else 'ask me first')
+    return free
+
+
+def select_many(question, options, chosen=(), hint=''):
+    """Tick any number of options on the question's line: ←/→ move, Space ticks, Enter confirms. Returns the
+    ticked values. Without a terminal it reads one line: numbers separated by spaces or commas, Enter keeps
+    `chosen`."""
     values = [v for v, _ in options]
     ticked = {v for v in chosen if v in values}
     if not sys.stdin.isatty():
@@ -718,45 +1139,19 @@ def select_many(question, options, chosen=(), hint='Space ticks, Enter confirms'
         if a:
             ticked = {values[int(n) - 1] for n in re.split(r'[\s,]+', a) if n.isdigit() and 1 <= int(n) <= len(values)}
         return [v for v in values if v in ticked]
-    import termios, tty
-    fd = sys.stdin.fileno()
-    old = termios.tcgetattr(fd)
     i = 0
-    head = step_open(question, hint)
-    sys.stdout.write('\033[?25l')
-    top, shown = 0, 0
-    def draw():
-        nonlocal top, shown
-        lines, top = list_view(options, i, top, lambda k: '[x] ' if values[k] in ticked else '[ ] ')
-        lines += ['', '  ' + KEYS_TICK]
-        sys.stdout.write(f'\033[{shown}A' if shown else '')
-        sys.stdout.write(''.join(f'\r\033[2K{l}\n' for l in lines))
-        sys.stdout.flush()
-        shown = len(lines)
-    try:
-        tty.setcbreak(fd)
-        draw()
-        while True:
-            key = read_key(fd)
-            if key in ('eof', 'enter'):
-                break
-            if key == 'up':
-                i = (i - 1) % len(options)
-            elif key == 'down':
-                i = (i + 1) % len(options)
-            elif key == 'space':
-                ticked ^= {values[i]}
-            elif key == 'cancel':
-                raise KeyboardInterrupt
-            draw()
-    finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, old)
-        sys.stdout.write('\033[?25h')
-    out = [v for v in values if v in ticked]
-    labels = [l for v, l in options if v in ticked]
-    sys.stdout.write(f'\033[{shown + head}A\033[J')
-    answered(question, ', '.join(labels) or 'none')
-    return out
+    def on_key(key):
+        nonlocal i, ticked
+        if key in ('left', 'up'):
+            i = (i - 1) % len(options)
+        elif key in ('right', 'down'):
+            i = (i + 1) % len(options)
+        elif key == 'space':
+            ticked ^= {values[i]}
+    mark = lambda k: '[x] ' if values[k] in ticked else '[ ] '
+    pick(question, hint, KEYS_TICK, lambda w: row_view(options, i, w, mark), on_key)
+    answered(question, ', '.join(l for v, l in options if v in ticked) or 'none')
+    return [v for v in values if v in ticked]
 
 
 def auth_status(config_dir):
@@ -807,7 +1202,7 @@ def choose_account(last):
                                                  hint='Every window of the team runs on it.')
     use_account(d)
     if not auth_status(d).get('loggedIn'):
-        print('This account is not logged in. Logging in now (a browser opens).')
+        say('This account is not logged in. Logging in now (a browser opens).')
         subprocess.run(['claude', 'auth', 'login'])
         if not auth_status(d).get('loggedIn'):
             sys.exit('Still not logged in; nothing opened. Run tunedteam again after logging in.')
@@ -828,7 +1223,7 @@ def api_key_warning(cwd, subscription):
         except OSError:
             pass
     if found and not subscription:  # on a plan the windows start without the key: nothing to say
-        print(f"This account has no subscription: the agents run on the API key from {', '.join(found)} and it costs money.")
+        say(f"This account has no subscription: the agents run on the API key from {', '.join(found)} and it costs money.")
 
 
 def is_repo(path):
@@ -886,8 +1281,16 @@ def ask_folder():
         readline.parse_and_bind('bind ^I rl_complete' if 'libedit' in (readline.__doc__ or '') else 'tab: complete')
     except ImportError:
         pass
-    print(f'Type the path, Tab completes it (e.g. ~/repos/…). Now in: {os.getcwd().replace(HOME, "~", 1)}')
-    return os.path.realpath(os.path.expanduser(input('Folder: ').strip()))
+    global ASKED
+    say(f'Type the path, Tab completes it (e.g. ~/repos/…). Now in: {os.getcwd().replace(HOME, "~", 1)}')
+    try:
+        typed = input('Folder: ').strip()
+    except KeyboardInterrupt:
+        print()  # off the line with the ^C
+        raise
+    LINES.append('Folder: ' + typed)
+    ASKED += 1
+    return os.path.realpath(os.path.expanduser(typed))
 
 
 def choose_folder():
@@ -938,20 +1341,11 @@ def fold(lines):
 
 
 def ask_limit(last):
-    """The most specialists open at once: a typed number, Enter for the last answer."""
+    """The most specialists open at once: ←/→ (or a digit) pick the number, the last answer first."""
     default = last.get('max_specialists', DEFAULT_LIMIT)
-    lines = step_open('Most specialists open at once', 'The director opens them one by one, as tasks come.')
-    while True:
-        try:
-            text = input(f'Number [{default}]: ').strip()
-        except EOFError:
-            text = ''
-        lines += 1  # the typed line
-        if not text or (text.isdigit() and int(text) > 0):
-            n = int(text or default)
-            fold(lines)
-            answered('Most specialists', n)
-            return n
+    n = select('Most specialists open at once', [(k, str(k)) for k in range(1, max(12, default) + 1)], default,
+               hint='The director opens them one by one, as tasks come.')
+    return n
 
 
 def choose_awake(last):
@@ -971,18 +1365,16 @@ def keep_awake(team):
                      start_new_session=True)
 
 
-def confirm_full():
-    """Full rights are hard to undo: say what they mean and take only an explicit yes."""
-    print('\n\033[1mFull rights: agents do everything on their own, without asking you:\033[0m\n'
-          '  writes, migrations, deploys and deletes on the database and deploy tools.\n'
-          '  Point the team at STAGING, never production: whatever it works on is treated as staging.\n'
-          '  Agents back up (or note restore SQL) before SQL that changes data, and run tests after.')
-    try:
-        ok = input('Give the team full rights? [y/N] ').strip().lower() in ('y', 'yes')
-    except EOFError:  # a script piped fewer answers: no yes
-        ok = False
-    fold(6)  # the blank line, the four lines above and the typed answer
-    answered('Full rights', 'yes, staging only' if ok else 'no, ask you each time')
+def confirm_full(free):
+    """Changes agents run alone are hard to undo: say what that means and take only an explicit yes."""
+    names = ', '.join(dict(DB_KINDS)[k] for k in free)
+    say(f'\n\033[1mAgents run these on their own, without asking you: {names}.\033[0m\n'
+        '  On the database and deploy tools (SQL, Supabase, Prisma, MCP tools).\n'
+        '  Point the team at STAGING, never production: whatever it works on is treated as staging.\n'
+        '  Agents back up (or note restore SQL) before SQL that changes data, and run tests after.')
+    ok = select('Let them?', [('n', 'no'), ('y', 'yes, staging only')], 'n') == 'y'
+    unsay(5 + sys.stdin.isatty())  # the blank line, the four lines above and, on a terminal, the answered question
+    answered('Run alone', f'{names} (staging only)' if ok else 'nothing, ask you each time')
     return ok
 
 
@@ -1004,38 +1396,59 @@ def start():
     notice = update_notice()
     if notice:
         print(notice)
-    choose_folder()
-    claude_update_setup()
-    team = unique_team(os.getcwd())
-    if tmux('has-session', '-t', f'={team}').returncode == 0:
+    a = {}
+    def folder():
+        choose_folder()
+        a['team'] = unique_team(os.getcwd())
+        a['last'] = config(a['team'])
+    def running():
+        a['running'] = tmux('has-session', '-t', f"={a['team']}").returncode == 0
+        return a['running']
+    def account():
+        a['account'], a['subscription'] = choose_account(a['last'])
+        api_key_warning(os.getcwd(), a['subscription'])
+        if not trusted(os.getcwd()):
+            sys.exit('Claude Code does not trust this folder yet on this account, and every window would ask. '
+                     'Run `claude` here once, answer "Yes, I trust this folder", exit, then run tunedteam again.')
+    def ask(key, fn):
+        return lambda: a.__setitem__(key, fn())
+    def db():
+        # The safe answer is always the default here, whatever was picked last time; the ticks are the last ones.
+        a['db_free'] = select_db(db_free(a['last']))
+    def full():
+        if a['db_free'] and not confirm_full(a['db_free']):
+            a['db_free'] = []
+    running.again = full.again = True  # the team folder may have changed; a changed answer to db needs its yes
+    ask_steps([
+        folder,
+        claude_update_setup,
+        running,
+        account,
+        ask('repos', lambda: choose_repos(a['last'])),
+        ask('limit', lambda: ask_limit(a['last'])),
+        ask('max_model', lambda: select('Highest model the director may pick', [('opus', 'Opus'), ('fable', 'Fable')],
+                                        a['last'].get('max_model', 'opus'),
+                                        hint='The director picks a model for every task: Sonnet for simple ones. '
+                                             'Fable uses the most of your plan.')),
+        ask('awake', lambda: choose_awake(a['last'])),
+        db,
+        full,
+        ask('speak', lambda: select('Should the director say its questions aloud?', [('questions', 'yes'), ('off', 'no')],
+                                    'off' if a['last'].get('speak') == 'off' else 'questions')),
+        ask('skin', lambda: choose_skin(a['team'], a['last'])),
+    ])
+    team = a['team']
+    if a['running']:
         print(f'Team "{team}" is already running; attaching.')
         apply_skin(team, config(team))  # a team started before skins were tmux's own gets its colors too
         tab_bar()
         return attach(team)
-    last = config(team)
-    account, subscription = choose_account(last)
-    api_key_warning(os.getcwd(), subscription)
-    if not trusted(os.getcwd()):
-        sys.exit('Claude Code does not trust this folder yet on this account, and every window would ask. '
-                 'Run `claude` here once, answer "Yes, I trust this folder", exit, then run tunedteam again.')
-    repos = choose_repos(last)
-    limit = ask_limit(last)
-    max_model = select('Highest model the director may pick', [('opus', 'Opus'), ('fable', 'Fable')],
-                       last.get('max_model', 'opus'),
-                       hint='The director picks a model for every task: Sonnet for simple ones. Fable uses the most of your plan.')
-    awake = choose_awake(last)
-    # The safe answer is always the default here, whatever was picked last time.
-    db = select('Database and deploy writes through MCP',
-                [('ask', 'ask you each time'), ('full', 'full rights (staging databases only)')], 'ask',
-                hint='Reads are always free.')
-    if db == 'full' and not confirm_full():
-        db = 'ask'
-    speak = select('Should the director say its questions aloud?', [('questions', 'yes'), ('off', 'no')],
-                   'off' if last.get('speak') == 'off' else 'questions')
-    skin = choose_skin(team, last)
+    account, subscription, repos, limit = a['account'], a['subscription'], a['repos'], a['limit']
+    max_model, awake, speak, skin, free = a['max_model'], a['awake'], a['speak'], a['skin'], a['db_free']
+    db = 'ask' if not free else 'full' if len(free) == len(DB_KINDS) else 'some'
     cfg = dict(account=account, subscription=subscription, specialists=0, max_specialists=limit, model='opus',
                max_model=max_model, fable='auto' if max_model == 'fable' else 'ask',
-               control='owner', db=db, speak=speak, idle='wait', cwd=os.getcwd(), repos=repos, awake=awake, skin=skin)
+               control='owner', db=db, db_free=free, speak=speak, idle='wait', cwd=os.getcwd(), repos=repos, awake=awake, skin=skin)
     write_json(os.path.join(state_dir(team), 'config.json'), cfg)
     write_json(os.path.join(state_dir(team), 'reports.json'), {})
     write_json(os.path.join(state_dir(team), 'models.json'), {})  # a new team: every specialist on the team's model
@@ -1051,11 +1464,18 @@ def start():
         keep_awake(team)
     for name, command in own_tabs():
         # A plain shell with the command typed in, so the owner's aliases work and Ctrl-C leaves the shell.
-        tmux('new-window', '-d', '-t', f'={team}:', '-n', name, '-c', cfg['cwd'], 'exec "$SHELL" -l')
+        shell_tab(team, name, cfg['cwd'])
         tmux('send-keys', '-t', f'={team}:={name}', command, 'Enter')
     # The owner's own plain terminal in the project folder, the last tab.
-    tmux('new-window', '-d', '-t', f'={team}:', '-n', 'shell', '-c', cfg['cwd'], 'exec "$SHELL" -l')
+    shell_tab(team, 'shell', cfg['cwd'])
     attach(team)
+
+
+def shell_tab(team, name, cwd):
+    """A tab with the owner's login shell. Its `exit` closes the tab even after a failed command (the shell exits
+    with that command's code): remain-on-exit keeps only the agents' windows, to show why one died."""
+    tmux('new-window', '-d', '-t', f'={team}:', '-n', name, '-c', cwd, 'exec "$SHELL" -l')
+    tmux('set-option', '-w', '-t', f'={team}:={name}', 'remain-on-exit', 'off')
 
 
 def own_tabs():
@@ -1098,20 +1518,22 @@ def attach(team):
 # ---------- agents' commands ----------
 
 def add(args=()):
-    """`tunedteam add [--model M] [--plugins A,B] [TASK]`: one more specialist, with its task as its first message."""
-    args, model, plugins = list(args), None, None
+    """`tunedteam add [--model M] [--plugins A,B] [--mcp C,D] [TASK]`: one more specialist, with its task as its first
+    message and only the plugins, skills and MCP servers the task needs (none unless given)."""
+    args, model, plugins, mcp = list(args), None, [], []
     while args[:1] and args[0].startswith('--'):
         if args[0] == '--model' and len(args) > 1 and args[1] in MODELS:
             model, args = args[1], args[2:]
-        elif args[0] == '--plugins' and len(args) > 1:
-            plugins, args = [p for p in args[1].split(',') if p], args[2:]
+        elif args[0] in ('--plugins', '--mcp') and len(args) > 1:
+            (plugins if args[0] == '--plugins' else mcp).extend(p for p in args[1].split(',') if p)
+            args = args[2:]
         else:
-            sys.exit(f'Usage: tunedteam add [--model {"|".join(MODELS)}] [--plugins A,B] ["TASK"]')
+            sys.exit(f'Usage: tunedteam add [--model {"|".join(MODELS)}] [--plugins A,B] [--mcp C,D] ["TASK"]')
     team = team_name()
     cfg = config(team)
     if model:
         refuse_model(cfg, model)
-    keys = resolve_plugins(plugins) if plugins else None
+    kit = resolve_kit(plugins, cfg, mcp)
     open_ones = numbers(team, 'specialist')
     limit = cfg.get('max_specialists')  # a team started before the limit has none
     if limit and len(open_ones) >= limit:
@@ -1119,14 +1541,15 @@ def add(args=()):
                  'or let it wait.')
     name = f'specialist-{max(open_ones or [0]) + 1}'
     set_window_model(team, name, model)  # also drops what an earlier window of this name had
-    set_window_plugins(team, name, keys)
+    set_window_kit(team, name, kit)
     task = ' '.join(args).strip()
     open_window(team, name, cfg, f'Task from the director: {task}' if task else '')
-    print(f'Opened {name}' + (f' on {window_model(team, name, cfg)}' if model else '')
-          + (f' with plugins: {", ".join(p.split("@")[0] for p in keys)}' if keys else '') + '.')
+    print(f'Opened {name}' + (f' on {window_model(team, name, cfg)}' if model else '') + f' with {kit_text(kit)}.')
 
 
-def restart(name):
+def restart(name, note=None):
+    """Restart a window with a fresh context; with `note`, on the same conversation (its session, as the window's
+    hook last saw it), `note` as its next message."""
     team = team_name()
     cfg = config(team)
     if name in ('self', os.environ.get('TUNED_NAME')):
@@ -1136,10 +1559,12 @@ def restart(name):
         delay = 0
     if name not in [n for _, n, _ in windows(team)]:
         sys.exit(f'No window "{name}" in team {team}.')
-    reports = read_json(os.path.join(state_dir(team), 'reports.json'), {})
-    reports.pop(name, None)
-    write_json(os.path.join(state_dir(team), 'reports.json'), reports)
-    env, cmd = launch(team, name, cfg, first_message(name, cfg, restarted=True))
+    sid = read_json(os.path.join(state_dir(team), 'sessions.json'), {}).get(name) if note else None
+    if not sid:
+        reports = read_json(os.path.join(state_dir(team), 'reports.json'), {})
+        reports.pop(name, None)
+        write_json(os.path.join(state_dir(team), 'reports.json'), reports)
+    env, cmd = launch(team, name, cfg, note if sid else first_message(name, cfg, restarted=True), resume=sid)
     # respawn-pane, not respawn-window: respawn-window makes the window the session's current one, and the
     # owner's view then jumps to it while the owner is typing to the director.
     respawn = shlex.join(TMUX + ['respawn-pane', '-k', '-t', f'={team}:={name}', '-c', cfg['cwd'], *env, cmd])
@@ -1148,11 +1573,45 @@ def restart(name):
     running = live_subagents(team, name)
     wait = shlex.join(['env', f'TUNED_TEAM={team}', f'TUNED_SUBAGENT_WAIT={SUBAGENT_WAIT}', os.path.realpath(__file__), 'subagent-wait', name]) + '; ' if running else ''
     tmux('run-shell', '-b', f'{wait}sleep {delay}; {respawn}')
+    how = 'on the same conversation' if sid else 'with a fresh context'
     if running:
         print(f"{name} waits for {len(running)} running subagent(s) ({', '.join(subagent_label(a) for a in running)}), "
-              f'at most {SUBAGENT_WAIT // 60} min, then restarts with a fresh context. What is still running then is lost.')
+              f'at most {SUBAGENT_WAIT // 60} min, then restarts {how}. What is still running then is lost.')
     else:
-        print(f'{name} restarts with a fresh context' + (f' in {delay} s.' if delay else '.'))
+        print(f'{name} restarts {how}' + (f' in {delay} s.' if delay else '.'))
+
+
+def kit_cmd(args):
+    """`tunedteam kit`: each window's kit. `tunedteam kit NAME|self [--plugins A,B] [--mcp C,D] [--only]`: add to
+    (--only: replace with) that window's kit and restart it on the same conversation, so it keeps its work."""
+    team = team_name()
+    cfg = config(team)
+    names = [n for _, n, _ in windows(team) if re.fullmatch(r'director|specialist-\d+', n)]
+    if not args:
+        for n in names:
+            print(f'{n}: {kit_text(window_kit(team, n, cfg))}')
+        return
+    usage = 'Usage: tunedteam kit [NAME|self [--plugins A,B] [--mcp C,D] [--only]]'
+    name, args, plugins, mcp, only = args[0], list(args[1:]), [], [], False
+    if name == 'self':
+        name = me()
+    while args:
+        if args[0] in ('--plugins', '--mcp') and len(args) > 1:
+            (plugins if args[0] == '--plugins' else mcp).extend(p for p in args[1].split(',') if p)
+            args = args[2:]
+        elif args[0] == '--only':
+            only, args = True, args[1:]
+        else:
+            sys.exit(usage)
+    if not (plugins or mcp or only):
+        sys.exit(usage)
+    if name not in names:
+        sys.exit(f'No window "{name}" in team {team}.')
+    kit = resolve_kit(plugins, cfg, mcp, name=name, base=None if only else window_kit(team, name, cfg))
+    set_window_kit(team, name, kit)
+    restart(name if name != os.environ.get('TUNED_NAME') else 'self',
+            note=f'tunedteam: your kit changed, now {kit_text(kit)}. This window restarted on the same conversation '
+                 'to load it: go on with your task.')
 
 
 def model_cmd(args):
@@ -1254,7 +1713,7 @@ def done(args=()):
                      + '\nHanded on to another window? tunedteam done --force')
     report(['done'])
     set_window_model(team, name, None)  # a model given for this task (`tunedteam model`) ends with it
-    set_window_plugins(team, name, None)  # and so do its plugins
+    set_window_kit(team, name, None)  # and so do its plugins, skills and MCP servers
     restart('self')
 
 
@@ -1633,7 +2092,11 @@ def off():
     if open_work:
         print('Unmerged work. It stays on disk: closing does not touch branches, worktrees or files.')
         print('\n'.join(f'  - {w}' for w in open_work))
-    if input(f'Close team {team}? Every window and agent stops. [y/N] ').strip().lower() not in ('y', 'yes'):
+    try:
+        yes = select(f'Close team {team}?', [('n', 'no'), ('y', 'yes')], 'n', hint='Every window and agent stops.') == 'y'
+    except Back:  # Esc: nothing to go back to
+        yes = False
+    if not yes:
         return print('Nothing closed.')
     close_team(team)
 
@@ -2124,12 +2587,14 @@ def statusline():
         # say. Who works shows in the tab bar's dots.
         team = team_name()
         cached(team, 'tabbar', 3600, lambda: tab_bar() or 'set')  # a team started before the S-tabs gets them too
-        print(out)
+        cols = int(os.environ.get('COLUMNS') or 0)
+        print(columns(repos_text(repos), '', SEP.join(x for x in (paint(DIM, model) if model else '', ctx) if x), cols))
         own = own_status(team)
         if own:
             print(own)
-        print(SEP.join(x for x in (cached(team, 'health', 10, machine_health), plan_line(team)) if x))
-        print(tail + SEP + HINTS)
+        meters, alarms = mac_parts(team)
+        print(columns(meters, alarms, plan_line(team), cols))
+        print(columns(tail, SAY, KEYS_HINT, cols))
     elif name:
         # A specialist, top to bottom: who it is, its task and ETA, with the model and context at the edge;
         # where it works (its worktree, else the team's repos); then the Mac, with the tunedteam version at the edge.
@@ -2143,7 +2608,7 @@ def statusline():
         cols = int(os.environ.get('COLUMNS') or 0)
         print(spread(left, SEP.join(x for x in (paint(DIM, model) if model else '', ctx) if x), cols))
         print(worktree_line(team, name, rep) or repos_text(repos))
-        mac = SEP.join(x for x in (cached(team, 'health', 10, machine_health), plan_line(team)) if x)
+        mac = SEP.join(x for x in ('  '.join(x for x in mac_parts(team) if x), plan_line(team)) if x)
         print(mac + SEP + tail if not cols else spread(mac, tail, cols, drop=True))
     else:
         print(out)
@@ -2184,10 +2649,27 @@ def spread(left, right, width, drop=False):
     return f'{left}\n{right}' if width else left + SEP + right
 
 
-HINTS = (paint(DIM, 'say ') + paint(DIM, ' · ').join(paint(CYAN, x) for x in
-                                                     ('tasks', 'status', 'add a specialist', 'test and fix', 'release',
-                                                      'close the team'))
-         + SEP + paint(BOLD, 'Ctrl+V') + paint(DIM, ' image') + SEP + paint(BOLD, '!cmd') + paint(DIM, ' run here'))
+def columns(left, mid, right, width):
+    """Three columns on one line: left at the start, mid in the middle, right at the edge. Without room, mid gets
+    a line of its own below; without a width (unknown), the three joined by │."""
+    if not width:
+        return SEP.join(x for x in (left, mid, right) if x)
+    size = lambda t: len(ANSI.sub('', t))
+    room = width - 4  # Claude Code indents the line by 2 and keeps some margin
+    if not mid:
+        return spread(left, right, width)
+    before = max(3, (room - size(mid)) // 2 - size(left))
+    after = room - size(left) - before - size(mid) - size(right)
+    if after >= 3:
+        return left + ' ' * before + mid + ' ' * after + right
+    return spread(left, right, width) + '\n' + mid
+
+
+SAY = paint(DIM, 'say ') + paint(DIM, ' · ').join(paint(CYAN, x) for x in
+                                                  ('tasks', 'status', 'add a specialist', 'test and fix', 'release',
+                                                   'close the team'))
+KEYS_HINT = paint(BOLD, 'Ctrl+V') + paint(DIM, ' image · ') + paint(BOLD, '!cmd') + paint(DIM, ' run here')
+HINTS = SAY + SEP + KEYS_HINT
 
 
 def version_line():
@@ -2211,9 +2693,48 @@ def cached(team, key, seconds, compute):
     return c.get('text', '')
 
 
+def mac_parts(team):
+    """machine_parts() at most every 10 s (macmon takes half a second)."""
+    parts = cached(team, 'mac', 10, machine_parts)
+    return tuple(parts) if isinstance(parts, (list, tuple)) and len(parts) == 2 else ('', '')  # fresh or from JSON
+
+
 def machine_health():
-    """The Mac at a glance: a grey "Mac ok", or only what needs the owner, with what to do. Jev picked this over
-    showing every number all the time (2026-10-17, 79-84% against each of three number variants)."""
+    """The Mac on one line: its meters, then any alarm."""
+    meters, alarms = machine_parts()
+    return '  '.join(x for x in (meters, alarms) if x)
+
+
+def meter(pct, color):
+    """A five-cell bar for a percentage: ▰▰▱▱▱."""
+    full = min(5, max(0, round(pct / 20)))
+    return paint(color, '▰' * full) + paint(DIM, '▱' * (5 - full))
+
+
+def chip_sample():
+    """CPU and GPU use (0-1) and temperatures (°C) from macmon (brew install macmon, no sudo); {} without it."""
+    tool = shutil.which('macmon')
+    if not tool:
+        return {}
+    try:
+        d = json.loads(run([tool, 'pipe', '-s', '1', '-i', '200'], timeout=3).stdout or '{}')
+    except (subprocess.TimeoutExpired, ValueError):
+        return {}
+    t = d.get('temp') or {}
+    return {'cpu': d.get('cpu_usage_pct'), 'gpu': (d.get('gpu_usage') or [0, None])[1],
+            'cpu_temp': t.get('cpu_temp_avg'), 'gpu_temp': t.get('gpu_temp_avg')}
+
+
+def gpu_use():
+    """The GPU's use (0-1) from ioreg, without macmon; None where it says nothing."""
+    m = re.search(r'"Device Utilization %"=(\d+)', run(['ioreg', '-r', '-d', '1', '-c', 'IOAccelerator']).stdout)
+    return int(m.group(1)) / 100 if m else None
+
+
+def machine_parts():
+    """(meters, alarms): RAM, CPU, GPU and temperature as short bars, and only what needs the owner, with what
+    to do. The bars' colour follows what slows the Mac: for RAM its memory pressure and swap, not "used" (macOS
+    fills free RAM with caches on purpose)."""
     try:
         mem, ncpu, pressure, swap = run(['sysctl', '-n', 'hw.memsize', 'hw.ncpu', 'kern.memorystatus_vm_pressure_level',
                                          'vm.swapusage']).stdout.splitlines()[:4]
@@ -2222,33 +2743,42 @@ def machine_health():
         vm = {k.strip(): int(v.strip(' .')) for k, v in (l.split(':', 1) for l in stat.splitlines()[1:] if ':' in l)
               if v.strip(' .').isdigit()}
     except (ValueError, IndexError, AttributeError):
-        return ''
+        return '', ''
     total, ncpu, pressure = int(mem), int(ncpu), int(pressure)
     # What Activity Monitor calls Memory Used: app memory + wired + compressed.
     used = (vm.get('Anonymous pages', 0) - vm.get('Pages purgeable', 0) + vm.get('Pages wired down', 0)
             + vm.get('Pages occupied by compressor', 0)) * page
     m = re.search(r'used = ([\d.]+)([MG])', swap)
     swap_gb = float(m.group(1)) / (1 if m.group(2) == 'G' else 1024) if m else 0
-    alarms = []
     gb = lambda b: f'{b / 2 ** 30:.0f}'
-    swap_text = f'swap {swap_gb:.1f} GB'
-    # macOS fills free RAM with caches on purpose, so "used" near the top says nothing. Only its own memory
-    # pressure (2 warn, 4 critical) or swap means the Mac is short; then say what holds the RAM.
+    level = lambda red, yellow: RED if red else YELLOW if yellow else GREEN
+    ram_color = level(pressure >= 4 or swap_gb >= 4, pressure > 1 or swap_gb >= 1)
+    chip = chip_sample()
+    cpu = chip['cpu'] * 100 if chip.get('cpu') is not None else min(100.0, sum(
+        float(x) for x in run(['ps', '-A', '-o', '%cpu=']).stdout.split() if x.replace('.', '', 1).isdigit()) / ncpu)
+    gpu = chip.get('gpu') if chip else gpu_use()
+    parts = [paint(DIM, 'RAM ') + meter(used * 100 / total, ram_color) + paint(DIM, f' {gb(used)}/{gb(total)} GB'),
+             paint(DIM, 'CPU ') + meter(cpu, level(cpu >= 90, cpu >= 70)) + paint(DIM, f' {cpu:.0f}%')]
+    if gpu is not None:
+        parts.append(paint(DIM, 'GPU ') + meter(gpu * 100, level(gpu >= .9, gpu >= .7)) + paint(DIM, f' {gpu * 100:.0f}%'))
+    temp = max((t for t in (chip.get('cpu_temp'), chip.get('gpu_temp')) if t), default=None)
+    if temp:
+        parts.append(paint(RED if temp >= 95 else YELLOW if temp >= 85 else DIM, f'{temp:.0f}°C'))
+    alarms = []
+    # Only memory pressure (2 warn, 4 critical) or swap means the Mac is short; then say what holds the RAM.
     if pressure > 1 or swap_gb >= 1:
         alarms.append((pressure >= 4 or swap_gb >= 4,
-                       f'RAM {gb(used)}/{gb(total)} GB, {swap_text} · most RAM: {top_ram()}: close what you do not need'))
+                       f'swap {swap_gb:.1f} GB · most RAM: {top_ram()}: close what you do not need'))
     load = os.getloadavg()[0] * 100 / ncpu
     # Load a bit over the core count is normal with a full team; only a long queue slows everyone down.
     if load >= 150:
-        alarms.append((load >= 200, f'CPU {load:.0f}%'))
+        alarms.append((load >= 200, f'CPU queue {load:.0f}%'))
     dev = dev_servers()
     servers = sum(dev.values())
     if servers > DEV_MAX:
         alarms.append((True, f'{servers} dev servers ({kinds_text(dev)}; limit {DEV_MAX}): stop {servers - DEV_MAX}'))
-    if not alarms:
-        return paint(DIM, f'● Mac ok · {swap_text}')
-    return '  '.join(paint(BOLD + ';' + (RED if red else YELLOW), '▲ ' + text) for red, text in alarms) + (
-        '' if 'swap' in alarms[0][1] else paint(DIM, f'  {swap_text}'))
+    return (paint(DIM, ' · ').join(parts),
+            '  '.join(paint(BOLD + ';' + (RED if red else YELLOW), '▲ ' + text) for red, text in alarms))
 
 
 def dev_servers():
@@ -2356,6 +2886,18 @@ def restart_point(name):
     return RESTART_AT.get(name, 30)
 
 
+def remember_session(name, sid):
+    """The window's Claude Code session, for `tunedteam kit` to restart it on the same conversation."""
+    team = os.environ.get('TUNED_TEAM')
+    if not team:
+        return
+    path = os.path.join(state_dir(team), 'sessions.json')
+    sessions = read_json(path, {})
+    if sessions.get(name) != sid:
+        sessions[name] = sid
+        write_json(path, sessions)
+
+
 def ctx_check():
     """Claude Code hook (PostToolUse): the model can't see its own status line, so once a window passes its restart
     point, tell it, once per 5 points. Silent below the point: no tokens."""
@@ -2366,6 +2908,7 @@ def ctx_check():
     log_event(d, name)  # here, not in a hook of its own: one Python start per tool call, not two
     if d.get('agent_id'):
         return  # a call inside a subagent: the warnings are for the window, not for its subagent
+    remember_session(name, sid)
     say = ctx_warning(name, sid)
     if say:
         print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PostToolUse', 'additionalContext': say}}))
@@ -2515,7 +3058,7 @@ def main():
         try:
             start()
         except KeyboardInterrupt:  # Ctrl-C or q in a question: the terminal is already back to normal
-            print('\nCancelled. Nothing started.')
+            print(' \033[31m✗\033[0m  Cancelled. Nothing started.')
             sys.exit(130)
     elif cmd in ('--inside-out', 'inside-out'):
         print(open(os.path.join(ROOT, 'INSIDE-OUT.md')).read(), end='')
@@ -2558,6 +3101,8 @@ def main():
         done(a[1:])
     elif cmd == 'skills':
         skills_cmd()
+    elif cmd == 'kit':
+        kit_cmd(a[1:])
     elif cmd == 'add':
         add(a[1:])
     elif cmd == 'restart' and len(a) > 1:

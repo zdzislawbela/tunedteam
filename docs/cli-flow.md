@@ -17,7 +17,7 @@ podłącza Cię z powrotem. Rozmawiasz tylko z dyrektorem, a on tworzy specjalis
 | 3 | Czy zespół już działa? | tak: podłącza się i kończy pytania |
 | 4 | Konto Claude | pytanie tylko przy więcej niż jednym koncie |
 | 5 | Inne repa w zespole | zapamiętane dla projektu |
-| 6 | Maksymalna liczba otwartych specjalistów | wpisz liczbę, domyślnie **6** |
+| 6 | Maksymalna liczba otwartych specjalistów | wybór ←/→ (1–12), domyślnie **6** |
 | 7 | Najwyższy model, który dyrektor może wybrać (modele zawsze dobiera dyrektor) | **Opus**, Fable |
 | 8 | Czy Mac ma nie zasypiać (`caffeinate`)? | tak / nie |
 | 9 | Zapisy do bazy i deploye przez MCP | **pytaj za każdym razem**, pełne prawa (tylko staging) |
@@ -125,13 +125,15 @@ Ustalone (wdrożone):
 - [x] Release tylko gdy właściciel powie „release”. Dyrektor sam z siebie tego nie robi. Pytanie o to na starcie zniknęło.
 - [x] Specjalista dostaje przy spawnowaniu tylko włączone przez dyrektora pluginy (`tunedteam add --plugins A,B`).
   Lista pochodzi z konta (`tunedteam skills`), nie trzeba jej ręcznie wgrywać.
+- [x] Specjalista bez wyboru nie dostaje nic dodatkowego: pluginy (także `@synced`) wyłączone, skille z claude.ai
+  i własne wyłączone (`skillOverrides`), MCP wyłączone (`deniedMcpServers`, `ENABLE_CLAUDEAI_MCP_SERVERS=false`).
+  Dyrektor daje to, czego wymaga zadanie: `tunedteam add --plugins A,B --mcp C,D`.
+- [x] Pojedyncze skille z pluginu: kopia pluginu z linków, tylko z wybranymi skillami, przez `--plugin-dir`.
+- [x] vercel tylko u dyrektora. Dyrektor startuje z vercel i MCP projektu, poszerza przez `tunedteam kit director`.
+- [x] `tunedteam kit NAZWA --plugins A --mcp B`: zmiana zestawu w trakcie, restart z `--resume` (ta sama rozmowa).
 
 Otwarte:
 
 - [ ] Praca na scalanie do głównej gałęzi czy na gałęzie do PR? Tryb PR zmienia też `done`, który dziś wymaga
   zmergowanej gałęzi.
 - [ ] Zapisy do bazy: zostaje „pytaj za każdym razem” / „pełne prawa”? (Jak to działa: patrz odpowiedź w rozmowie.)
-- [ ] MCP per specjalista (`--mcp-config` z `--strict-mcp-config`).
-- [ ] Pluginy zsynchronizowane z kontem (`@synced`: design, frontend-design, learnings) nie są jeszcze na liście i
-  zostają włączone w każdym oknie.
-- [ ] Pojedyncze skille z pluginu: Claude Code nie pozwala ich wyłączać osobno, tylko cały plugin.

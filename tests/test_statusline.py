@@ -85,7 +85,7 @@ class StatuslineTest(unittest.TestCase):
         self.assertIn('Fable │ ctx 12%', lines[0])  # the model on the first line, with the name and the task
         self.assertNotIn('tunedteam', lines[0])
         self.assertEqual(lines[1], '⎇ shop · fix/cart · shop-worktrees.noindex/fix-cart (+1)')
-        self.assertIn('swap', lines[2])
+        self.assertIn('RAM ', lines[2])  # the meters, with or without an alarm
         self.assertIn('tunedteam', lines[2])  # the version goes with the Mac line
         with open(os.path.join(self.tmp, '.tunedteam', 'windows.json')) as f:
             self.assertEqual(json.load(f), {'claude-fable-5-2': 1000000})

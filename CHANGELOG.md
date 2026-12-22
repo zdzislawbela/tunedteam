@@ -2,6 +2,41 @@
 
 What each version of Tuned Team brings. Update with `brew upgrade tunedteam`.
 
+## Unreleased
+
+- `exit` in the shell tab closes it also right after a failed or cancelled command. Before, the tab stayed as a
+  dead pane ("Pane is dead (status 130)"), and with it the team's tmux session and the Mac kept awake.
+- A question with two answers (connect other repos, keep the Mac awake, Opus or Fable…) stands on one line:
+  `Connect other repos   ❯ no   yes, pick them`, ←/→ move between the answers.
+  Every question of the start does so, longer ones scroll sideways (‹ ›); the number of specialists is picked too.
+- Esc no longer ends the start: it lists your answers with a ❯, ↑/↓ pick one and Enter changes it; the answers
+  after it stay. A second Esc returns to the open question. Ctrl-C and q still cancel.
+- Ctrl-C wipes the open question: the answers stay and one line says `✗ Cancelled. Nothing started.` The screen is
+  never cleared, so what was in the terminal before stays.
+- The database question says what it is about, and agents can run some kinds of changes alone: pick "agents run
+  some alone", ↓ to the ticks (data writes, migrations, deletes, deploys), Space ticks. The rest still waits for
+  your yes. A team started before keeps its all-or-nothing answer.
+- The status lines stand in three columns (left, middle, right), and the Mac line shows meters: `RAM ▰▰▰▱▱ 20/32 GB
+  · CPU ▰▱▱▱▱ 11% · GPU ▱▱▱▱▱ 8% · 65°C`. GPU and temperature come from `macmon` (`brew install macmon`, no sudo);
+  without it the GPU comes from ioreg and there is no temperature. Alarms (swap and what holds the RAM, dev
+  servers) stand in the middle.
+- A specialist starts with only what its task needs. Given nothing, it gets no plugins, no skills of your account and
+  no MCP servers (the project's skills and Claude Code's own stay). Before, a specialist the director opened without
+  `--plugins` got all of them: 105 skills, 22 MCP servers, 677 tools and about 64k tokens in each request. With
+  `--plugins superpowers --mcp supabase` it has 39 skills, 1 server, 53 tools and 34k tokens.
+- `--plugins` takes whole plugins, also the ones synced from your claude.ai account (`design`, `learnings`), a single
+  skill of a plugin (`superpowers:systematic-debugging`: the window gets a copy of the plugin with only that skill)
+  and skills of your account (`docx`, `tuned-board`). `all` gives everything a specialist may have.
+- `tunedteam add --mcp C,D` gives MCP servers: the project's, yours, and claude.ai connectors (`Figma`, `Gmail`…).
+  The others are off in the window, a connector never signed in to included.
+- vercel is the director's only: a specialist does not get it, not even with `all`. Deploys stay with the director.
+- The director starts with vercel and the project's MCP servers instead of everything (54k tokens a request
+  instead of 64k). `tunedteam kit director --mcp Gmail` widens it.
+- `tunedteam kit NAME --plugins A --mcp B` adds to a window's kit (`--only` replaces it) and restarts the window on
+  the same conversation (`claude --resume`), so a specialist that misses something keeps its work.
+  `tunedteam kit` lists every window's kit.
+- `tunedteam skills` lists the skills from claude.ai, your own skills and the MCP servers too, and marks vercel.
+
 ## 0.2.49 (2026-12-20)
 
 - The team starts with the director alone. The director opens a specialist per task with

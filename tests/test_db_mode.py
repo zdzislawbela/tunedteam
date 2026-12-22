@@ -58,6 +58,24 @@ class DbModeTest(unittest.TestCase):
             self.assertNotIn('ask', perms)
             self.assertNotIn('deny', perms)
 
+    def test_some_kinds_alone(self):
+        cfg = dict(self.cfg, db='some', db_free=['writes', 'migrations'])
+        d = self.tt.read_json(self.tt.settings_file('t', 'director', cfg), {})['permissions']['ask']
+        s = self.tt.read_json(self.tt.settings_file('t', 'specialist-1', cfg), {})['permissions']['deny']
+        for rules in (d, s):
+            self.assertIn('mcp__*__deploy_*', rules)
+            self.assertIn('mcp__*__delete_*', rules)
+            self.assertNotIn('Bash(psql *)', rules)
+            self.assertNotIn('Bash(npx prisma migrate *)', rules)
+        with open(self.tt.prompt_file('t', 'director', cfg)) as f:
+            p = f.read()
+        self.assertIn('Run data writes, migrations yourself', p)
+        self.assertIn('For deletes, deploys:', p)
+
+    def test_a_team_from_before_kinds(self):
+        self.assertEqual(self.tt.db_free({'db': 'full'}), ['writes', 'migrations', 'deletes', 'deploys'])
+        self.assertEqual(self.tt.db_free({'db': 'ask'}), [])
+
     def test_role_files_leave_db_rights_to_the_mode(self):
         for role in ('director', 'specialist', 'team'):
             with open(os.path.join(ROOT, 'roles', f'{role}.md')) as f:

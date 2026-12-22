@@ -61,7 +61,7 @@ Each flag carries one part of the wrapping:
   a note for auto mode's classifier, and which plugins are on in this window.
 - **The environment** tells every `tunedteam` command which window called it (`TUNED_TEAM`, `TUNED_NAME`). On a
   subscription the window starts without `ANTHROPIC_API_KEY`, so it runs on your plan.
-- **The model and the first message** come from the director's `tunedteam add --model M --plugins A,B "TASK"`.
+- **The model and the first message** come from the director's `tunedteam add --model M --plugins A,B --mcp C,D "TASK"`.
 
 Because the parent of every `claude` is the tmux server, the team keeps running when you close the terminal.
 `tunedteam` again attaches to it. The technical map, with failures and files, is in
@@ -81,8 +81,9 @@ needs `tmux`, `claude`, `python3` and `git`.
 
 ## Use
 
-Run `tunedteam` anywhere. The start asks a few questions, each as a list you pick from as in Claude Code: the
-arrow keys or a digit move, Enter confirms and Esc cancels. An answered question folds into one line.
+Run `tunedteam` anywhere. The start asks a few questions, each on one line with its answers beside it: ←/→ or a
+digit move, Enter confirms and Ctrl-C cancels. Esc lists your answers: ↑/↓ and Enter change one, the others
+stay; a second Esc returns to the question. An answered question folds into one line.
 
 1. The project folder.
 2. The Claude account to use, if you have more than one. A logged-out account logs in first.
@@ -90,7 +91,8 @@ arrow keys or a digit move, Enter confirms and Esc cancels. An answered question
 4. The most specialists open at once (6 by default).
 5. The highest model the director may pick: Opus or Fable.
 6. Whether the Mac stays awake while the team runs.
-7. How agents may use database and deploy tools: ask you, or full rights on staging.
+7. How agents may change the database and deploy: ask you first, or run some kinds alone on staging (data writes,
+   migrations, deletes, deploys).
 8. Whether the director says its questions aloud.
 9. The team's skin, the color of its tab bar.
 
@@ -173,8 +175,9 @@ The agents use these commands, and you can too.
 | `tunedteam status` | shows who works, who waits for you, context, RAM and ETA |
 | `tunedteam tasks` | lists the tickets in progress with their specialist, branch, ETA and state |
 | `tunedteam log [NAME] [-f]` | shows the windows' last tool calls |
-| `tunedteam add [--model M] [--plugins A,B] "TASK"` | opens a specialist with that ticket, up to your limit |
-| `tunedteam skills` | lists the plugins and skills a specialist can be given |
+| `tunedteam add [--model M] [--plugins A,B] [--mcp C,D] "TASK"` | opens a specialist with that ticket and only the plugins, skills and MCP servers it needs, up to your limit |
+| `tunedteam skills` | lists the plugins, skills and MCP servers a window can be given |
+| `tunedteam kit [NAME --plugins A --mcp B]` | adds to a window's kit and restarts it on the same conversation (no args: every window's kit) |
 | `tunedteam worktree [--repo PATH] BRANCH` | creates a branch and a worktree next to the repo |
 | `tunedteam check CMD` | runs the full check when one of the 2 slots is free, and skips it if it already passed on the same tree |
 | `tunedteam report start\|eta\|done` | lets a specialist write its state into the table |
@@ -200,7 +203,7 @@ the display. The difference is in the rules around the work:
 | | Claude Code agent teams | Tuned Team |
 |---|---|---|
 | Model per agent | yes, fixed when it starts | yes, the director picks one per ticket |
-| Skills and plugins per agent | no; teammates load your project's and user's skills | yes; a specialist gets only the plugins the director picks |
+| Skills and plugins per agent | no; teammates load your project's and user's skills | yes; a specialist gets only the plugins, skills and MCP servers the director picks |
 | Permissions per agent | no; a teammate starts with the lead's mode | ask or deny lists per role |
 | Files | shared; the docs advise splitting the work so teammates don't overwrite each other | a branch and worktree per ticket |
 | Merging | not covered | one at a time through the director |

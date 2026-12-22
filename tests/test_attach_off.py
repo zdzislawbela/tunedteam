@@ -81,6 +81,7 @@ class OffTest(unittest.TestCase):
                 mock.patch.object(self.tt, 'tmux', return_value=subprocess.CompletedProcess([], 0 if running else 1)), \
                 mock.patch.object(self.tt, 'unmerged_work', return_value=list(work)), \
                 mock.patch.object(self.tt, 'close_team') as close, \
+                mock.patch.object(self.tt, 'select', lambda q, o, d, hint='': stdin.readline().strip() or d), \
                 mock.patch.object(sys, 'stdin', stdin), mock.patch.object(sys, 'stdout', out):
             try:
                 self.tt.off()
